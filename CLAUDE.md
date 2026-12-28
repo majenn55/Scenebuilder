@@ -10,7 +10,7 @@
 Scenebuilder/
 ├── .github/
 │   ├── workflows/
-│   │   ├── ci.yml                  # CI pipeline (lint + build)
+│   │   ├── ci.yml                  # CI pipeline (lint + test + build)
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.md
 │   │   ├── feature_request.md
@@ -29,7 +29,9 @@ Scenebuilder/
 ├── src/
 │   ├── main.jsx                    # React DOM entry point with ErrorBoundary
 │   ├── index.css                   # Global CSS reset
-│   └── App.jsx                     # Entire application (single-file)
+│   ├── App.jsx                     # All screens (single-file)
+│   ├── profiles.js                 # Profiles and saved work in localStorage
+│   └── App.test.jsx                # Profile tests
 └── dist/                           # Production build output (gitignored)
 ```
 
@@ -48,6 +50,7 @@ npm install          # Install dependencies
 npm run dev          # Start dev server (http://localhost:5173)
 npm run build        # Production build to dist/
 npm run preview      # Preview production build locally
+npm test             # Run the tests (Vitest)
 ```
 
 ## Architecture — App.jsx
@@ -56,9 +59,9 @@ The entire UI lives in `src/App.jsx` as a set of co-located components:
 
 | Component              | Purpose                                                         |
 |------------------------|-----------------------------------------------------------------|
-| `App` (default export) | Root layout, theme provider, navigation, view router, user auth |
+| `App` (default export) | Root layout, theme provider, navigation, view router, open profile |
 | `ThemeContext`          | React Context providing `t` (theme colors) and `d` (density) via `useTheme()` |
-| `LoginScreen`          | Multi-user login with historical event backgrounds, create/sign-in flows |
+| `ProfilePicker`        | Pick or create a password-free profile, over historical event backgrounds |
 | `SceneLibrary`         | Home view — grid of 10 historical scenes with grade-band filters |
 | `DrawingCanvas`        | HTML5 Canvas drawing surface with pencil, brush, eraser, color palette, stamp library, undo/redo |
 | `HistorianCompanion`   | AI companion feedback panel — observation, fact, missing-element hint, follow-up question |
@@ -73,19 +76,20 @@ Theme colors defined in the `themes.light` object. Each provides named color tok
 
 - **SCENES** — 10 launch scenes with title, period, location, grade band, scene-setter text, prompt, stamps, and accuracy criteria
 - **STAMP_CATALOG** — 60+ historically-themed stamps organized by category (people, structures, vehicles, objects, nature)
-- **LOGIN_BACKGROUNDS** — Rotating historical event backgrounds for the login screen
+- **PROFILE_BACKGROUNDS** — Rotating historical event backgrounds for the profile screen
 - **User data** persisted per user in localStorage (drawings, passport stamps, museum entries)
 
 ### Navigation
 
 View routing is state-driven via `view` in `App`. Views: `scenes`, `drawing`, `museum`, `passport`.
 
-### Multi-User System
+### Profiles
 
-- Users stored in localStorage under `dth_users`
-- Each user's drawings/progress stored under `dth_data_{userId}`
-- Login screen shows existing users for quick switching
-- No email required — username + password only
+- `src/profiles.js` is the only place that reads or writes profiles and saved work
+- Profiles are stored in localStorage under `dth_users`, and the open one under `dth_current_user`
+- Each profile's drawings/progress stored under `dth_data_{profileId}`, so never change a profile's id
+- A profile is a name, opened with a tap. Never ask for or store a password
+- `removeSavedPasswords()` runs on every start and turns accounts from older versions into profiles
 
 ## Git Workflow
 
