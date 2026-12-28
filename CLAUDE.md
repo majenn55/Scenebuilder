@@ -2,7 +2,7 @@
 
 ## Repository Overview
 
-**Drawn to History — Historical Scene Builder** is a single-page React application where students (ages 9–13) draw historical scenes based on prompts and receive feedback from an AI companion ("The Historian"). It features a scene library, freehand drawing canvas with stamp tools, an AI companion, a personal History Museum portfolio, and a History Passport stamp collection. The project is built with Vite and uses no external UI libraries — all styling is inline.
+**Drawn to History — Historical Scene Builder** is a single-page React application where people of all ages, from young kids to adults, draw historical scenes based on prompts and receive feedback from an AI companion ("The Historian"). It features a scene library, freehand drawing canvas with stamp tools, an AI companion, a personal History Museum portfolio, and a History Passport stamp collection. The project is built with Vite and uses no external UI libraries — all styling is inline.
 
 ## Project Structure
 
@@ -104,5 +104,38 @@ View routing is state-driven via `view` in `App`. Views: `scenes`, `drawing`, `m
 - Prefer editing existing files over creating new ones
 - Do not commit files containing secrets or credentials (e.g., `.env`, API keys)
 - Run `npm run build` to verify changes compile before committing
-- Historical content should be factual and age-appropriate for students ages 9–13
+- Historical content should be factual and age-appropriate, since young kids use the app (see `docs/team/design-guide.md` for the three complexity levels)
 - The AI companion tone is encouraging — never says "wrong" or "incorrect"
+
+## Scene Builder agent team
+
+Four project subagents live in `.claude/agents/`. The main session coordinates them; they can't call each other.
+
+| Agent | Owns |
+|---|---|
+| product-manager | Requirements, acceptance criteria, test plans, release briefs |
+| design-lead | Design guide, screen specs and flows, design review of screen changes |
+| engineering-lead | Technical design, code, tests, code review verdicts, release sign-off |
+| devops | CI, environments, merges, versions, TestFlight and App Store uploads |
+
+Also on the team:
+- **Claude PR review** (`.github/workflows/claude-code-review.yml`): a fresh-context review on every pull request in GitHub, posted as inline comments. It checks code against these rules and screen changes against the design rules below. It never approves or merges.
+- **Weekly check** (`docs/team/weekly-check.md`): sprint review and plan, hygiene, stats and OKRs, drafted once a week for Alex to save.
+
+Normal flow: product-manager writes the story → design-lead drafts the screen spec if it changes what users see → the weekly check puts it in a sprint → engineering-lead builds on a branch and opens a PR → Claude PR review comments → design-lead reviews screen changes → engineering-lead resolves comments and gives a verdict → devops merges after Alex approves → Alex tries the TestFlight build with his kids → product-manager drafts the release brief → Alex approves → devops ships.
+
+Rules for the main session:
+- Nothing merges into `main`, gets tagged, uploaded to TestFlight or submitted to App Review without Alex approving that exact step in this session. A teammate's verdict or the PR review is advice, not approval.
+- When the product-manager returns a brief marked `Awaiting Alex`, show Alex the summary and the path and wait. Record `Approved by Alex on <date>` in the brief only after he says so in his own words.
+- If the release gate hook blocks a command or Alex declines a prompt, stop. Don't look for another way.
+- All ages, young kids included: no third-party ads, no third-party analytics that send identifying or device data, AI calls disclosed and behind parent permission. The PR review checks changes against these rules.
+- Design rules for any change to screens, copy, icons or sounds (full guide: `docs/team/design-guide.md`; flag any break):
+  - Tap targets at least 44 by 44 points; one main action per screen; undo always one tap away on the canvas.
+  - Every scene has a level (Starter, Explorer, Maker). Starter scenes finish without reading or Maker tools; Maker never looks childish; main actions in Starter and Explorer are about 60 points.
+  - Icons have a short label (Starter may use a picture with a spoken hint instead); plain words suited to the level; errors never blame the user.
+  - Dynamic Type, VoiceOver labels on every control, text contrast at least 4.5 to 1, no meaning by color alone, respect Reduce Motion.
+  - Parental gate before any link out, purchase, permission request, settings or teacher mode, at every level. The app will be listed in a general App Store category (such as Entertainment) with a 4+ rating, not the Kids category, but these rules stay because young kids use it.
+  - No third-party SDKs, fonts, ads, analytics or tracking on any screen.
+- Team files: `docs/team/` (PRD, backlog, design guide and specs, sprints, releases, OKRs, metrics, branch protection, weekly check).
+
+Stack: React 19 + Vite 7 single-page web app, all UI in `src/App.jsx`, data in localStorage. Not yet wrapped for iOS (the plan is a web app wrapped for the App Store). No test command yet. Lint: `npm run lint`. Build: `npm run build`. CI runs both on every pull request.
