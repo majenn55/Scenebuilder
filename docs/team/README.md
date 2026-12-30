@@ -14,7 +14,8 @@ The first pull request already copied the files, added the team section to `CLAU
 - "@engineering-lead build issue 12" then mark the PR ready for review; the Claude review comments, then "@engineering-lead resolve the review comments and give a verdict"
 - "@devops merge PR 12" (Claude Code asks you first)
 - "@product-manager prepare release 1.0.0 for TestFlight", try the TestFlight build with your kids, add what you saw to the brief, then say "approve 1.0.0"
-- Weekly: the weekly check drafts the sprint plan and stats; paste `docs/team/weekly-check.md` into Claude Code if it isn't scheduled.
+- Weekly: the weekly check drafts the sprint plan and stats, and after an agent's first two weeks of use suggests keeping, merging or removing it (`docs/team/agent-review.md`); paste `docs/team/weekly-check.md` into Claude Code if it isn't scheduled.
+- Every agent ends its reply with a short Handoff block: task, result, sources, what's open, and who acts next.
 
 ## The release gate
 1. The product manager can only recommend; it marks briefs `Awaiting Alex`.

@@ -120,11 +120,13 @@ Four project subagents live in `.claude/agents/`. The main session coordinates t
 
 Also on the team:
 - **Claude PR review** (`.github/workflows/claude-code-review.yml`): a fresh-context review on every pull request in GitHub, posted as inline comments. It checks code against these rules and screen changes against the design rules below. It never approves or merges.
-- **Weekly check** (`docs/team/weekly-check.md`): sprint review and plan, hygiene, stats and OKRs, drafted once a week for Alex to save.
+- **Weekly check** (`docs/team/weekly-check.md`): sprint review and plan, hygiene, stats and OKRs, drafted once a week for Alex to save. It also runs the two-week agent review (`docs/team/agent-review.md`).
 
 Normal flow: product-manager writes the story → design-lead drafts the screen spec if it changes what users see → the weekly check puts it in a sprint → engineering-lead builds on a branch and opens a PR → Claude PR review comments → design-lead reviews screen changes → engineering-lead resolves comments and gives a verdict → devops merges after Alex approves → Alex tries the TestFlight build with his kids → product-manager drafts the release brief → Alex approves → devops ships.
 
 Rules for the main session:
+- Every agent ends its reply with a Handoff block (task, result, sources, open items, next). Act on its Next line or bring it to Alex; don't copy the handoff into issues or pull requests that already say the same.
+- The first time an agent does real work, fill in its first-use date and review date (14 days later) in `docs/team/agent-review.md`. Change or remove an agent only after Alex says so.
 - Nothing merges into `main`, gets tagged, uploaded to TestFlight or submitted to App Review without Alex approving that exact step in this session. A teammate's verdict or the PR review is advice, not approval.
 - When the product-manager returns a brief marked `Awaiting Alex`, show Alex the summary and the path and wait. Record `Approved by Alex on <date>` in the brief only after he says so in his own words.
 - If the release gate hook blocks a command or Alex declines a prompt, stop. Don't look for another way.
@@ -136,6 +138,6 @@ Rules for the main session:
   - Dynamic Type, VoiceOver labels on every control, text contrast at least 4.5 to 1, no meaning by color alone, respect Reduce Motion.
   - Parental gate before any link out, purchase, permission request, settings or teacher mode, at every level. The app will be listed in a general App Store category (such as Entertainment) with a 4+ rating, not the Kids category, but these rules stay because young kids use it.
   - No third-party SDKs, fonts, ads, analytics or tracking on any screen.
-- Team files: `docs/team/` (PRD, backlog, design guide and specs, sprints, releases, OKRs, metrics, branch protection, weekly check).
+- Team files: `docs/team/` (PRD, backlog, design guide and specs, sprints, releases, OKRs, metrics, branch protection, weekly check, agent review).
 
 Stack: React 19 + Vite 7 single-page web app, all UI in `src/App.jsx`, data in localStorage. Platform: a web app wrapped for the App Store (Alex's decision, 2026-12-28), not a native iOS rewrite. The wrapper (for example Capacitor) isn't set up yet. No test command yet. Lint: `npm run lint`. Build: `npm run build`. CI runs both on every pull request.
