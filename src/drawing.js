@@ -1,6 +1,7 @@
 // The picture is a list of layers, back to front. A layer is either
 //   { id, type: "ink", strokes: [{ erase, color, points: [{ x, y, w }] }] }
 //   { id, type: "artifact", artifact, color, x, y, size }   (x, y is the center; size is width and height)
+//     An artifact can also have parts: { [piece number]: color } for pieces painted on their own.
 //   { id, type: "text", text, font, color, x, y, size, rw, rh }   (size is the letter size; rw and rh are
 //                                                            the width and height of the words per unit of size)
 // Artifacts and text are "items": people can select, move, resize, recolor and layer them.
@@ -43,6 +44,10 @@ export const addArtifact = (layers, artifact) => [...layers, { ...artifact, type
 export const addText = (layers, text) => [...layers, { ...text, type: "text" }];
 export const removeItems = (layers, ids) => layers.filter(l => !ids.includes(l.id));
 export const updateItems = (layers, ids, change) => layers.map(l => ids.includes(l.id) ? { ...l, ...change } : l);
+// Painting a whole item replaces any colors its parts had.
+export const paintItems = (layers, ids, color) => updateItems(layers, ids, { color, parts: undefined });
+export const paintPart = (layers, id, part, color) =>
+  layers.map(l => l.id === id ? { ...l, parts: { ...l.parts, [part]: color } } : l);
 export const isBlankText = (layer) => layer.type === "text" && !layer.text.trim();
 
 export function boxOf({ x, y, size, rw = 1, rh = 1 }) {
@@ -193,13 +198,40 @@ const paths = new Map();
 function pathsFor(artifact) {
   if (!paths.has(artifact)) {
     const { d } = ARTIFACTS[artifact];
-    paths.set(artifact, { whole: new Path2D(d), pieces: artifactPieces(d).map(p => new Path2D(p)) });
+    const shapes = artifactPieces(d);
+    const pieces = shapes.map(p => new Path2D(p));
+    const starts = shapes.map(p => p.match(/-?[\d.]+/g).slice(0, 2).map(Number));
+    // Which pieces sit inside which, so painting a wall leaves its windows alone.
+    const holders = starts.map(([x, y], i) => pieces.map((_, j) => j).filter(j => j !== i && getScratch().isPointInPath(pieces[j], x, y)));
+    const areas = pieces.map((piece, i) => {
+      const area = new Path2D(piece);
+      pieces.forEach((inner, j) => {
+        if (holders[j].includes(i) && holders[j].length === holders[i].length + 1) area.addPath(inner);
+      });
+      return area;
+    });
+    paths.set(artifact, { whole: new Path2D(d), pieces, areas, depths: holders.map(h => h.length) });
   }
   return paths.get(artifact);
 }
 
-function paintArtifact(ctx, { artifact, color, x, y, size }) {
-  const { whole, pieces } = pathsFor(artifact);
+// The piece of an artifact at a point, or -1. Looks a little way around the point, since fingers are wide.
+export function partAt({ artifact, x, y, size }, px, py) {
+  const { areas, depths } = pathsFor(artifact);
+  const scale = ARTIFACT_BOX / size;
+  for (const reach of [0, 5, 10]) {
+    for (const [dx, dy] of reach ? [[0, -1], [1, 0], [0, 1], [-1, 0]] : [[0, 0]]) {
+      const ax = (px + dx * reach - x) * scale + ARTIFACT_BOX / 2;
+      const ay = (py + dy * reach - y) * scale + ARTIFACT_BOX / 2;
+      const hits = areas.map((_, i) => i).filter(i => getScratch().isPointInPath(areas[i], ax, ay, "evenodd"));
+      if (hits.length > 0) return hits.reduce((a, b) => depths[b] > depths[a] ? b : a);
+    }
+  }
+  return -1;
+}
+
+function paintArtifact(ctx, { artifact, color, parts, x, y, size }) {
+  const { whole, pieces, areas } = pathsFor(artifact);
   ctx.save();
   ctx.translate(x - size / 2, y - size / 2);
   ctx.scale(size / ARTIFACT_BOX, size / ARTIFACT_BOX);
@@ -209,15 +241,27 @@ function paintArtifact(ctx, { artifact, color, x, y, size }) {
   pieces.forEach(p => { ctx.fill(p); ctx.stroke(p); });
   ctx.fillStyle = color;
   ctx.fill(whole);
+  ctx.lineWidth = OUTLINE / 2;
+  Object.entries(parts || {}).forEach(([i, partColor]) => {
+    ctx.fillStyle = partColor;
+    ctx.fill(areas[i], "evenodd");
+    ctx.stroke(pieces[i]);
+  });
   ctx.restore();
+}
+
+// A small hidden canvas for measuring words and finding pieces. Null where canvas isn't supported.
+let scratch;
+function getScratch() {
+  scratch ??= document.createElement("canvas").getContext("2d");
+  return scratch;
 }
 
 const fontAt = (size, font) => `${size}px ${font}`;
 
-let measuring;
 // The width and height of some words for each unit of letter size.
 export function measureText(text, font) {
-  measuring ??= document.createElement("canvas").getContext("2d");
+  const measuring = getScratch();
   const lines = text.split("\n");
   let widest = Math.max(...lines.map(l => l.length)) * 0.55;
   if (measuring) {

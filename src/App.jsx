@@ -7,7 +7,7 @@ import { ARTIFACTS, ARTIFACT_CREDIT, ERAS } from "./artifacts.js";
 import {
   addArtifact, addEraserStroke, addStroke, addText, artifactPieces, boxOf, createInkCache, emptyHistory, groupBox,
   historyReducer, isBlankText, isPalm, itemAt, layerItems, lineColorFor, lineWidth, measureText, newSurface,
-  paintDot, paintPicture, paintSegment, removeItems, scaleItems, setUpStroke, shiftItems, updateItems,
+  paintDot, paintItems, paintPart, paintPicture, paintSegment, partAt, removeItems, scaleItems, setUpStroke, shiftItems, updateItems,
 } from "./drawing.js";
 
 // ==========================================
@@ -522,6 +522,7 @@ const TOOLS = [
   { id: "pencil", label: "Pencil", icon: "\u270F\uFE0F" },
   { id: "brush", label: "Brush", icon: "\uD83D\uDD8C\uFE0F" },
   { id: "eraser", label: "Eraser", icon: "\uD83E\uDDFD" },
+  { id: "paint", label: "Paint", icon: "\uD83C\uDFA8" },
 ];
 // Fonts that come with iPad, iPhone and Mac, so nothing is downloaded. Each ends with a stand-in for other devices.
 const TEXT_FONTS = [
@@ -547,12 +548,13 @@ function DrawingCanvas({ scene, onSubmit }) {
   const gestureRef = useRef(null);
   const pointersRef = useRef(new Map());
   const penRef = useRef({ down: false, last: -Infinity });
-  const [tool, setTool] = useState("pencil"); // move | pencil | brush | eraser
+  const [tool, setTool] = useState("pencil"); // move | pencil | brush | eraser | paint
   const [color, setColor] = useState(COLORS[0][1]);
   const [brushSize, setBrushSize] = useState(3);
   const [history, dispatch] = useReducer(historyReducer, emptyHistory);
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectMany, setSelectMany] = useState(false);
+  const [paintWhole, setPaintWhole] = useState(false);
   const [newTextId, setNewTextId] = useState(null);
   const [draft, setDraft] = useState(null); // the layers as they look while items are being dragged or resized
   const [showHint, setShowHint] = useState(false);
@@ -642,7 +644,7 @@ function DrawingCanvas({ scene, onSubmit }) {
 
   const pickColor = (c) => {
     setColor(c);
-    if (ids.length > 0) change(list => updateItems(list, ids, { color: c }));
+    if (ids.length > 0) change(list => paintItems(list, ids, c));
     else if (tool === "eraser" || tool === "move") setTool("pencil");
   };
 
@@ -684,6 +686,18 @@ function DrawingCanvas({ scene, onSubmit }) {
     if (copies) paint(layers, l => copies.get(l.id));
   };
 
+  const paintAt = (e) => {
+    const { x, y } = pointFrom(e);
+    // The top item with something drawn at this spot, so gaps in one artifact reach the one behind it.
+    for (const item of layers.filter(l => itemAt([l], x, y)).reverse()) {
+      const part = item.type === "text" ? 0 : partAt(item, x, y);
+      if (part < 0) continue;
+      const whole = paintWhole || item.type === "text";
+      change(list => whole ? paintItems(list, [item.id], color) : paintPart(list, item.id, part, color));
+      return;
+    }
+  };
+
   const startMove = (e) => {
     const p = pointFrom(e);
     const pointers = pointersRef.current;
@@ -722,6 +736,10 @@ function DrawingCanvas({ scene, onSubmit }) {
   const handleDown = (e) => {
     if (e.button > 0 || isPalm(e, penRef.current)) return;
     e.preventDefault();
+    if (tool === "paint") {
+      if (e.isPrimary !== false) paintAt(e);
+      return;
+    }
     if (e.pointerType === "pen") {
       penRef.current = { down: true, last: e.timeStamp };
       // The hand often lands just before the Pencil does, so drop any mark it started.
@@ -850,7 +868,7 @@ function DrawingCanvas({ scene, onSubmit }) {
       {/* Color palette */}
       <div role="group" aria-label={box ? `Color for ${selectedLabel}` : "Drawing color"} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
         {COLORS.map(([name, c]) => {
-          const on = box ? selected.every(l => l.color === c) : color === c;
+          const on = box ? selected.every(l => l.color === c && !l.parts) : color === c;
           return (
             <button
               key={c}
@@ -902,8 +920,18 @@ function DrawingCanvas({ scene, onSubmit }) {
         <div aria-live="polite" style={{ fontSize: 14, color: t.textSecondary, marginBottom: 8 }}>
           {selectMany ? <Fragment><strong>{selected.length} selected</strong>: tap each thing you want, then move, resize or paint them together</Fragment>
             : box ? <Fragment><strong>{selectedLabel}</strong>: drag to move, or tap a color to paint</Fragment>
+              : tool === "paint" ? "Pick a color, then tap an artifact in your picture to paint it"
               : tool === "move" ? "Tap something in your picture to move or change it" : "Draw with your finger, a mouse or Apple Pencil"}
         </div>
+        {tool === "paint" && (
+          <div role="group" aria-label="How much to paint" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {[["One part", false], ["Whole thing", true]].map(([label, whole]) => (
+              <button key={label} onClick={() => setPaintWhole(whole)} aria-pressed={paintWhole === whole} style={toolBtn(paintWhole === whole)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {tool === "move" && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button onClick={() => setSelectMany(!selectMany)} aria-pressed={selectMany} style={toolBtn(selectMany)}>

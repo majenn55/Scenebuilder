@@ -66,7 +66,7 @@ The entire UI lives in `src/App.jsx` as a set of co-located components:
 | `ThemeContext`          | React Context providing `t` (theme colors) and `d` (density) via `useTheme()` |
 | `ProfilePicker`        | Pick or create a password-free profile, over historical event backgrounds |
 | `SceneLibrary`         | Home view — 10 historical scenes grouped by time period, with grade-band filters |
-| `DrawingCanvas`        | HTML5 Canvas drawing surface with move, pencil, brush, eraser, text (Apple system fonts only), color palette, undo/redo, and controls to select one or many items and resize, recolor and layer them |
+| `DrawingCanvas`        | HTML5 Canvas drawing surface with move, pencil, brush, eraser, paint (one part of an artifact or all of it), text (Apple system fonts only), color palette, undo/redo, and controls to select one or many items and resize, recolor and layer them |
 | `ArtifactDrawer`       | Artifacts for the scene and for every time period; tap one to add it |
 | `HistorianCompanion`   | AI companion feedback panel — observation, fact, missing-element hint, follow-up question |
 | `HistoryMuseum`        | Personal gallery of completed drawings with editable captions |

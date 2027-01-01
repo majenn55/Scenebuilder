@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { ARTIFACTS, ERAS } from "./artifacts.js";
 import {
   addArtifact, addEraserStroke, addStroke, addText, emptyHistory, historyReducer, isPalm, itemAt, layerItems,
-  lineWidth, removeItems, scaleItems, shiftItems, updateItems,
+  lineWidth, paintItems, paintPart, removeItems, scaleItems, shiftItems, updateItems,
 } from "./drawing.js";
 
 const line = (x1, y1, x2, y2) => ({ color: "#000000", points: [{ x: x1, y: y1, w: 3 }, { x: x2, y: y2, w: 3 }] });
@@ -113,4 +113,15 @@ test("text is picked by its own wide box, and typing undoes in one step", () => 
   }
   expect(h.steps).toHaveLength(2);
   expect(h.steps[1][0].text).toBe("Tea");
+});
+
+test("parts of an artifact can be painted, and painting the whole thing starts over", () => {
+  let layers = addArtifact([], artifact("a", 100, 100));
+  layers = paintPart(layers, "a", 2, "#C0392B");
+  layers = paintPart(layers, "a", 0, "#2980B9");
+  expect(layers[0].parts).toEqual({ 0: "#2980B9", 2: "#C0392B" });
+  expect(layers[0].color).toBe("#A8713F");
+  layers = paintItems(layers, ["a"], "#27AE60");
+  expect(layers[0].color).toBe("#27AE60");
+  expect(layers[0].parts).toBeUndefined();
 });
