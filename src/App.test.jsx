@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "./App.jsx";
+import { button, makeProfile, showWideScreen, tap } from "./testHelpers.js";
 
 const SECRET = "dragon-secret-1";
 const drawings = (caption) => ({
@@ -18,19 +19,10 @@ const oldAccount = (id, displayName, username) => ({
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const read = (key) => JSON.parse(localStorage.getItem(key));
 const everythingSaved = () => JSON.stringify({ ...localStorage });
-const button = (name) => screen.getByRole("button", { name });
-const tap = (name) => fireEvent.click(button(name));
-
-function makeProfile(name) {
-  tap("New Profile");
-  fireEvent.change(screen.getByLabelText("What should we call you?"), { target: { value: name } });
-  tap("Start Exploring");
-}
 
 beforeEach(() => {
   localStorage.clear();
-  // jsdom has no matchMedia, which the app uses to spot phone-sized screens
-  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  showWideScreen();
 });
 afterEach(cleanup);
 
