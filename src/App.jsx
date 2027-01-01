@@ -702,8 +702,7 @@ function DrawingCanvas({ scene, drawing, saveState, onChange, onRetry, onSubmit 
     if (copies) paint(layers, l => copies.get(l.id));
   };
 
-  const paintAt = (e) => {
-    const { x, y } = pointFrom(e);
+  const paintAt = ({ x, y }) => {
     // The top item with something drawn at this spot, so gaps in one artifact reach the one behind it.
     for (const item of layers.filter(l => itemAt([l], x, y)).reverse()) {
       const part = item.type === "text" ? 0 : partAt(item, x, y);
@@ -752,15 +751,17 @@ function DrawingCanvas({ scene, drawing, saveState, onChange, onRetry, onSubmit 
   const handleDown = (e) => {
     if (e.button > 0 || isPalm(e, penRef.current)) return;
     e.preventDefault();
-    if (tool === "paint") {
-      if (e.isPrimary !== false) paintAt(e);
-      return;
-    }
     if (e.pointerType === "pen") {
       penRef.current = { down: true, last: e.timeStamp };
       // The hand often lands just before the Pencil does, so drop any mark it started.
       if (gestureRef.current?.touch) { gestureRef.current = null; paint(layers); }
       pointersRef.current.clear();
+    }
+    if (tool === "paint") {
+      // A finger paints when it lifts, because a hand can land just before the Pencil does.
+      if (e.pointerType !== "touch") paintAt(pointFrom(e));
+      else if (e.isPrimary !== false) gestureRef.current = { type: "dab", pointer: e.pointerId, at: pointFrom(e), touch: true };
+      return;
     }
     canvasRef.current.setPointerCapture?.(e.pointerId);
     pointersRef.current.set(e.pointerId, pointFrom(e));
@@ -801,6 +802,12 @@ function DrawingCanvas({ scene, drawing, saveState, onChange, onRetry, onSubmit 
 
   const handleUp = (e) => {
     if (e.pointerType === "pen") penRef.current = { down: false, last: e.timeStamp };
+    if (gestureRef.current?.type === "dab" && gestureRef.current.pointer === e.pointerId) {
+      const { at } = gestureRef.current;
+      gestureRef.current = null;
+      if (e.type !== "pointercancel" && !isPalm(e, penRef.current)) paintAt(at);
+      return;
+    }
     if (!pointersRef.current.delete(e.pointerId)) return;
     const g = gestureRef.current;
     if (!g || (g.type === "stroke" && g.pointer !== e.pointerId)) return;

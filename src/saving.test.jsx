@@ -287,3 +287,39 @@ test("a drawing that can't be read is never replaced by a blank one", async () =
   await canvas();
   expect(onDevice("Sam").layers).toHaveLength(1);
 });
+
+test("with Apple Pencil, a resting hand doesn't paint, and a finger still can", async () => {
+  vi.stubGlobal("Path2D", class { addPath() {} });
+  const context = new Proxy({}, { get: (_, name) => name === "isPointInPath" ? () => true : () => ({ width: 10 }), set: () => true });
+  HTMLCanvasElement.prototype.getContext.mockReturnValue(context);
+  makeProfile("Sam");
+  await openScene();
+  await add("Lunar Module");
+  tap("Paint");
+  tap("Whole thing");
+  tap("Red");
+  const picture = await canvas();
+  const at = { clientX: 350, clientY: 225, isPrimary: true };
+  const color = () => onDevice("Sam").layers[0].color;
+  const plain = color();
+
+  // The hand lands on the artifact first, then the Pencil taps an empty corner, then the hand lifts.
+  fireEvent.pointerDown(picture, { ...at, pointerId: 2, pointerType: "touch" });
+  fireEvent.pointerDown(picture, { ...at, clientX: 5, clientY: 5, pointerId: 3, pointerType: "pen" });
+  fireEvent.pointerUp(picture, { ...at, clientX: 5, clientY: 5, pointerId: 3, pointerType: "pen" });
+  fireEvent.pointerUp(picture, { ...at, pointerId: 2, pointerType: "touch" });
+  await saved();
+  expect(color()).toBe(plain);
+
+  fireEvent.pointerDown(picture, { ...at, pointerId: 4, pointerType: "pen" });
+  await waitFor(() => expect(color()).toBe("#C0392B"));
+  fireEvent.pointerUp(picture, { ...at, pointerId: 4, pointerType: "pen" });
+
+  await startApp();
+  await openScene();
+  tap("Paint");
+  tap("Whole thing");
+  tap("Blue");
+  await tapPicture(350, 225, { pointerType: "touch" });
+  await waitFor(() => expect(color()).toBe("#2980B9"));
+});
