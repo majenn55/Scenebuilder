@@ -1,4 +1,8 @@
 import { useState, useMemo, useEffect, useRef, createContext, useContext, Fragment } from "react";
+import {
+  getProfiles, getCurrentProfile, setCurrentProfile, clearCurrentProfile,
+  getProfileData, saveProfileData, createProfile, removeSavedPasswords,
+} from "./profiles.js";
 
 // ==========================================
 // PERSISTED STATE HOOK
@@ -310,9 +314,9 @@ const STAMP_CATALOG = {
 };
 
 // ==========================================
-// LOGIN BACKGROUNDS — HISTORICAL EVENTS
+// PROFILE BACKGROUNDS — HISTORICAL EVENTS
 // ==========================================
-const LOGIN_BACKGROUNDS = [
+const PROFILE_BACKGROUNDS = [
   {
     title: "The Signing of the Declaration of Independence",
     year: "1776",
@@ -358,57 +362,20 @@ const LOGIN_BACKGROUNDS = [
 ];
 
 // ==========================================
-// USER DATABASE HELPERS
+// PROFILE PICKER (PRD: historical background, multi-user, iPad icon)
 // ==========================================
-function getUserDB() {
-  try { return JSON.parse(localStorage.getItem("dth_users") || "[]"); } catch { return []; }
-}
-function saveUserDB(users) { localStorage.setItem("dth_users", JSON.stringify(users)); }
-function getUserData(userId) {
-  try { return JSON.parse(localStorage.getItem(`dth_data_${userId}`) || '{"scenes":[],"passport":[],"museum":[]}'); }
-  catch { return { scenes: [], passport: [], museum: [] }; }
-}
-function saveUserData(userId, data) { localStorage.setItem(`dth_data_${userId}`, JSON.stringify(data)); }
-
-// ==========================================
-// LOGIN SCREEN (PRD: historical background, multi-user, iPad icon)
-// ==========================================
-function LoginScreen({ onLogin }) {
+function ProfilePicker({ onOpen }) {
   const [mode, setMode] = useState("select");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const [users] = useState(getUserDB);
+  const [profiles] = useState(getProfiles);
   const isMobile = useIsMobile();
-  const [bg] = useState(() => LOGIN_BACKGROUNDS[Math.floor(Math.random() * LOGIN_BACKGROUNDS.length)]);
+  const [bg] = useState(() => PROFILE_BACKGROUNDS[Math.floor(Math.random() * PROFILE_BACKGROUNDS.length)]);
 
   const handleCreate = () => {
-    setError("");
-    if (!displayName.trim() || !username.trim() || !password.trim()) { setError("All fields are required"); return; }
-    if (username.trim().length < 3) { setError("Username must be at least 3 characters"); return; }
-    const db = getUserDB();
-    if (db.find(u => u.username === username.trim().toLowerCase())) { setError("Username already taken \u2014 try another"); return; }
-    const user = {
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      username: username.trim().toLowerCase(),
-      displayName: displayName.trim(),
-      password,
-      role: "student",
-      createdAt: new Date().toISOString(),
-    };
-    saveUserDB([...db, user]);
-    saveUserData(user.id, { scenes: [], passport: [], museum: [] });
-    onLogin(user);
-  };
-
-  const handleSignIn = () => {
-    setError("");
-    const db = getUserDB();
-    const user = db.find(u => u.username === username.trim().toLowerCase());
-    if (!user) { setError("User not found"); return; }
-    if (user.password !== password) { setError("Incorrect password"); return; }
-    onLogin(user);
+    const { profile, error: problem } = createProfile(name);
+    if (problem) { setError(problem); return; }
+    onOpen(profile);
   };
 
   const s = {
@@ -434,12 +401,12 @@ function LoginScreen({ onLogin }) {
       outline: "none", boxSizing: "border-box", marginBottom: 12,
     },
     btnPrimary: {
-      width: "100%", padding: 14, background: "linear-gradient(135deg, #D35400, #E67E22)",
-      color: "#FFF", border: "none", borderRadius: 10, fontSize: 16, fontFamily: "'Georgia', serif",
+      width: "100%", minHeight: 60, padding: 14, background: "linear-gradient(135deg, #A84300, #B84A00)",
+      color: "#FFF", border: "none", borderRadius: 10, fontSize: 18, fontFamily: "'Georgia', serif",
       fontWeight: "bold", cursor: "pointer", marginTop: 8, letterSpacing: 0.5,
     },
     btnSecondary: {
-      width: "100%", padding: 12, background: "transparent", color: "#8B4513",
+      width: "100%", minHeight: 44, padding: 12, background: "transparent", color: "#8B4513",
       border: "1px solid #D4C5A9", borderRadius: 10, fontSize: 14, fontFamily: "'Georgia', serif",
       cursor: "pointer", marginTop: 8,
     },
@@ -467,14 +434,17 @@ function LoginScreen({ onLogin }) {
               Draw your way through history
             </div>
 
-            {users.length > 0 && (
+            {profiles.length > 0 && (
               <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: 11, color: "#8B7355", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Returning Historians</div>
-                {users.map((u, idx) => (
-                  <div
-                    key={u.id}
-                    onClick={() => { setUsername(u.username); setMode("signin"); }}
+                <div style={{ fontSize: 16, color: "#5C4033", marginBottom: 8 }}>Who&apos;s drawing today?</div>
+                {profiles.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-label={`Open ${p.displayName}`}
+                    onClick={() => onOpen(p)}
                     style={{
+                      width: "100%", minHeight: 68, textAlign: "left", fontFamily: "'Georgia', serif",
                       display: "flex", alignItems: "center", gap: 12, padding: "12px 14px",
                       border: "1px solid #D4C5A9", borderRadius: 12, cursor: "pointer",
                       background: "#FFFDF7", marginBottom: 8, transition: "all 0.15s",
@@ -488,42 +458,25 @@ function LoginScreen({ onLogin }) {
                       display: "flex", alignItems: "center", justifyContent: "center",
                       color: "#FFF", fontSize: 18, fontWeight: "bold", flexShrink: 0,
                     }}>
-                      {u.displayName.charAt(0).toUpperCase()}
+                      {p.displayName.charAt(0).toUpperCase()}
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 15, fontWeight: "bold", color: "#2C1810" }}>{u.displayName}</div>
-                      <div style={{ fontSize: 12, color: "#8B7355" }}>@{u.username}</div>
-                    </div>
+                    <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 18, fontWeight: "bold", color: "#2C1810" }}>{p.displayName}</div>
                     <div style={{ fontSize: 20, color: "#B8A88A" }}>&#8250;</div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
 
-            <button style={s.btnPrimary} onClick={() => setMode("create")}>Create New Account</button>
-            {users.length > 0 && <button style={s.btnSecondary} onClick={() => { setUsername(""); setMode("signin"); }}>Sign In</button>}
-          </Fragment>
-        )}
-
-        {mode === "signin" && (
-          <Fragment>
-            <div style={{ fontSize: 24, fontWeight: "bold", color: "#2C1810", textAlign: "center", marginBottom: 20 }}>Welcome Back</div>
-            <input style={s.input} placeholder="Username" value={username} onChange={e => setUsername(e.target.value)} autoFocus />
-            <input style={s.input} placeholder="Password" type="password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === "Enter" && handleSignIn()} />
-            {error && <div style={{ color: "#C0392B", fontSize: 13, textAlign: "center", marginBottom: 8 }}>{error}</div>}
-            <button style={s.btnPrimary} onClick={handleSignIn}>Sign In</button>
-            <button style={s.btnSecondary} onClick={() => { setMode("select"); setError(""); }}>Back</button>
+            <button style={s.btnPrimary} onClick={() => setMode("create")}>New Profile</button>
           </Fragment>
         )}
 
         {mode === "create" && (
           <Fragment>
-            <div style={{ fontSize: 24, fontWeight: "bold", color: "#2C1810", textAlign: "center", marginBottom: 4 }}>New Historian</div>
-            <div style={{ fontSize: 13, color: "#8B7355", textAlign: "center", marginBottom: 20, fontStyle: "italic" }}>Begin your journey through time</div>
-            <input style={s.input} placeholder="Your Name" value={displayName} onChange={e => setDisplayName(e.target.value)} autoFocus />
-            <input style={s.input} placeholder="Choose a Username" value={username} onChange={e => setUsername(e.target.value)} />
-            <input style={s.input} placeholder="Create a Password" type="password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === "Enter" && handleCreate()} />
-            {error && <div style={{ color: "#C0392B", fontSize: 13, textAlign: "center", marginBottom: 8 }}>{error}</div>}
+            <div style={{ fontSize: 24, fontWeight: "bold", color: "#2C1810", textAlign: "center", marginBottom: 4 }}>New Profile</div>
+            <label htmlFor="profile-name" style={{ display: "block", fontSize: 16, color: "#5C4033", textAlign: "center", marginBottom: 16 }}>What should we call you?</label>
+            <input id="profile-name" style={s.input} placeholder="First name or nickname" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === "Enter" && handleCreate()} autoComplete="off" autoFocus />
+            {error && <div role="alert" style={{ color: "#C0392B", fontSize: 14, textAlign: "center", marginBottom: 8 }}>{error}</div>}
             <button style={s.btnPrimary} onClick={handleCreate}>Start Exploring</button>
             <button style={s.btnSecondary} onClick={() => { setMode("select"); setError(""); }}>Back</button>
           </Fragment>
@@ -1179,16 +1132,13 @@ function HistoryPassport({ completedScenes }) {
 // ==========================================
 export default function App() {
   const [currentUser, setCurrentUser] = useState(() => {
-    try { const s = localStorage.getItem("dth_current_user"); return s ? JSON.parse(s) : null; }
-    catch { return null; }
+    removeSavedPasswords();
+    return getCurrentProfile();
   });
   const [view, setView] = useState("scenes"); // scenes | drawing | museum | passport
   const [activeScene, setActiveScene] = useState(null);
   const [drawingData, setDrawingData] = useState(null);
-  const [userData, setUserData] = useState(() => {
-    try { const s = localStorage.getItem("dth_current_user"); const u = s ? JSON.parse(s) : null; return u ? getUserData(u.id) : { scenes: [], passport: [], museum: [] }; }
-    catch { return { scenes: [], passport: [], museum: [] }; }
-  });
+  const [userData, setUserData] = useState(() => getProfileData(currentUser?.id));
   const isMobile = useIsMobile();
 
   const t = themes.light;
@@ -1196,19 +1146,19 @@ export default function App() {
 
   const persistData = (data) => {
     setUserData(data);
-    if (currentUser) saveUserData(currentUser.id, data);
+    if (currentUser) saveProfileData(currentUser.id, data);
   };
 
-  const handleLogin = (user) => {
-    setCurrentUser(user);
-    localStorage.setItem("dth_current_user", JSON.stringify(user));
-    setUserData(getUserData(user.id));
+  const openProfile = (profile) => {
+    setCurrentUser(profile);
+    setCurrentProfile(profile);
+    setUserData(getProfileData(profile.id));
     setView("scenes");
   };
 
-  const handleLogout = () => {
+  const switchProfile = () => {
     setCurrentUser(null);
-    localStorage.removeItem("dth_current_user");
+    clearCurrentProfile();
     setView("scenes");
     setActiveScene(null);
     setDrawingData(null);
@@ -1257,7 +1207,7 @@ export default function App() {
   };
 
   if (!currentUser) {
-    return <LoginScreen onLogin={handleLogin} />;
+    return <ProfilePicker onOpen={openProfile} />;
   }
 
   const navItems = [
@@ -1310,14 +1260,15 @@ export default function App() {
             </div>
             {!isMobile && <span style={{ fontSize: 13 }}>{currentUser.displayName}</span>}
             <button
-              onClick={handleLogout}
+              onClick={switchProfile}
+              aria-label="Switch profile"
               style={{
                 background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: 6, padding: "4px 10px", color: "#F0E6D2", fontSize: 11,
+                borderRadius: 6, minHeight: 44, padding: "4px 10px", color: "#F0E6D2", fontSize: 13,
                 cursor: "pointer", fontFamily: "'Georgia', serif",
               }}
             >
-              Sign Out
+              Switch
             </button>
           </div>
         </div>
