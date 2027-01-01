@@ -1,4 +1,8 @@
-# React + Vite
+# Scene Builder
+
+**Platform:** a web app (React 19 + Vite), wrapped for the Apple App Store. Decided by Alex on 2026-12-28. The wrapper (for example Capacitor) isn't set up yet.
+
+## React + Vite template notes
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
