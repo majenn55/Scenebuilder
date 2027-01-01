@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "./App.jsx";
+import { fakeDeviceStorage } from "./fakeDeviceStorage.js";
+import { button, makeProfile, showWideScreen, tap } from "./testHelpers.js";
 
 const SECRET = "dragon-secret-1";
 const drawings = (caption) => ({
@@ -18,19 +20,11 @@ const oldAccount = (id, displayName, username) => ({
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const read = (key) => JSON.parse(localStorage.getItem(key));
 const everythingSaved = () => JSON.stringify({ ...localStorage });
-const button = (name) => screen.getByRole("button", { name });
-const tap = (name) => fireEvent.click(button(name));
-
-function makeProfile(name) {
-  tap("New Profile");
-  fireEvent.change(screen.getByLabelText("What should we call you?"), { target: { value: name } });
-  tap("Start Exploring");
-}
 
 beforeEach(() => {
   localStorage.clear();
-  // jsdom has no matchMedia, which the app uses to spot phone-sized screens
-  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  showWideScreen();
+  vi.stubGlobal("indexedDB", fakeDeviceStorage().indexedDB);
 });
 afterEach(cleanup);
 
@@ -145,12 +139,13 @@ test("scenes are grouped by time period, oldest first", () => {
   expect(screen.getAllByText(/artifacts$/)).toHaveLength(10);
 });
 
-test("an artifact can be added from any time period, resized, recolored, undone and saved", () => {
+test("an artifact can be added from any time period, resized, recolored, undone and saved", async () => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AAAA");
   render(<App />);
   makeProfile("Sam");
   fireEvent.click(screen.getByText("Moon Landing"));
+  await screen.findByRole("img", { name: "Your drawing" });
   tap("Add Lunar Module");
   expect(button("Move Lunar Module behind").disabled).toBe(true);
   tap("Make Lunar Module bigger");
@@ -165,16 +160,18 @@ test("an artifact can be added from any time period, resized, recolored, undone 
   tap("Show My Scene to the Historian");
   expect(screen.getByText(/you included Lunar Module/)).toBeTruthy();
   tap(/Save to My Museum/);
+  await screen.findByText("My History Museum");
   const [profile] = read("dth_users");
   expect(read(`dth_data_${profile.id}`).museum[0].artifacts).toEqual(["Lunar Module"]);
   vi.restoreAllMocks();
 });
 
-test("text can be added, edited and given an Apple font, and blank text is cleaned up", () => {
+test("text can be added, edited and given an Apple font, and blank text is cleaned up", async () => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   render(<App />);
   makeProfile("Sam");
   fireEvent.click(screen.getByText("Moon Landing"));
+  await screen.findByRole("img", { name: "Your drawing" });
   tap("Add text");
   const words = screen.getByLabelText("Your words");
   fireEvent.change(words, { target: { value: "One small step" } });

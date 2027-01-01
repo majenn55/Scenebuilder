@@ -3,9 +3,10 @@ import {
   getProfiles, getCurrentProfile, setCurrentProfile, clearCurrentProfile,
   getProfileData, saveProfileData, createProfile, removeSavedPasswords,
 } from "./profiles.js";
+import { isUnsaved, loadDrawing, museumKey, newDrawing, saveDrawing, sceneKey } from "./drawings.js";
 import { ARTIFACTS, ARTIFACT_CREDIT, ERAS } from "./artifacts.js";
 import {
-  addArtifact, addEraserStroke, addStroke, addText, artifactPieces, boxOf, createInkCache, emptyHistory, groupBox,
+  addArtifact, addEraserStroke, addStroke, addText, artifactPieces, boxOf, createInkCache, groupBox,
   historyReducer, isBlankText, isPalm, itemAt, layerItems, lineColorFor, lineWidth, measureText, newSurface,
   paintDot, paintItems, paintPart, paintPicture, paintSegment, partAt, removeItems, scaleItems, setUpStroke, shiftItems, updateItems,
 } from "./drawing.js";
@@ -540,9 +541,12 @@ const TEXT_FONTS = [
 const HANDLE = 44;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-function DrawingCanvas({ scene, onSubmit }) {
+// The size of a new drawing. A saved one keeps the size it was made at, so nothing in it moves on another screen.
+const pageSize = () => window.innerWidth < 768 ? { width: window.innerWidth - 36, height: 350 } : { width: 700, height: 450 };
+
+// drawing is the saved drawing to start from. onChange gets the layers after every finished change.
+function DrawingCanvas({ scene, drawing, saveState, onChange, onRetry, onSubmit }) {
   const { t } = useTheme();
-  const isMobile = useIsMobile();
   const canvasRef = useRef(null);
   const inkRef = useRef(null);
   const gestureRef = useRef(null);
@@ -551,18 +555,16 @@ function DrawingCanvas({ scene, onSubmit }) {
   const [tool, setTool] = useState("pencil"); // move | pencil | brush | eraser | paint
   const [color, setColor] = useState(COLORS[0][1]);
   const [brushSize, setBrushSize] = useState(3);
-  const [history, dispatch] = useReducer(historyReducer, emptyHistory);
+  const [history, dispatch] = useReducer(historyReducer, { steps: [drawing.layers], at: 0 });
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectMany, setSelectMany] = useState(false);
   const [paintWhole, setPaintWhole] = useState(false);
   const [newTextId, setNewTextId] = useState(null);
   const [draft, setDraft] = useState(null); // the layers as they look while items are being dragged or resized
   const [showHint, setShowHint] = useState(false);
-  const [{ width, height, scale }] = useState(() => ({
-    width: isMobile ? window.innerWidth - 36 : 700,
-    height: isMobile ? 350 : 450,
-    scale: Math.min(window.devicePixelRatio || 1, 2),
-  }));
+  const [askStartOver, setAskStartOver] = useState(false);
+  const { width, height } = drawing;
+  const [scale] = useState(() => Math.min(window.devicePixelRatio || 1, 2));
 
   const layers = history.steps[history.at];
   const size = { width, height };
@@ -591,6 +593,13 @@ function DrawingCanvas({ scene, onSubmit }) {
     paint(draft || layers);
   }, [layers, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const sentRef = useRef(drawing.layers);
+  useEffect(() => {
+    if (layers === sentRef.current) return;
+    sentRef.current = layers;
+    onChange(layers);
+  }, [layers, onChange]);
+
   // Safari on iPad can treat Pencil strokes as handwriting or scrolling unless touches are stopped here.
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -602,6 +611,13 @@ function DrawingCanvas({ scene, onSubmit }) {
       canvas.removeEventListener("touchmove", stop);
     };
   }, []);
+
+  const startOver = () => {
+    setAskStartOver(false);
+    setSelectedIds([]);
+    setDraft(null);
+    change(() => []);
+  };
 
   const pickTool = (id) => { setTool(id); select([]); setSelectMany(false); setDraft(null); };
 
@@ -686,8 +702,7 @@ function DrawingCanvas({ scene, onSubmit }) {
     if (copies) paint(layers, l => copies.get(l.id));
   };
 
-  const paintAt = (e) => {
-    const { x, y } = pointFrom(e);
+  const paintAt = ({ x, y }) => {
     // The top item with something drawn at this spot, so gaps in one artifact reach the one behind it.
     for (const item of layers.filter(l => itemAt([l], x, y)).reverse()) {
       const part = item.type === "text" ? 0 : partAt(item, x, y);
@@ -736,15 +751,17 @@ function DrawingCanvas({ scene, onSubmit }) {
   const handleDown = (e) => {
     if (e.button > 0 || isPalm(e, penRef.current)) return;
     e.preventDefault();
-    if (tool === "paint") {
-      if (e.isPrimary !== false) paintAt(e);
-      return;
-    }
     if (e.pointerType === "pen") {
       penRef.current = { down: true, last: e.timeStamp };
       // The hand often lands just before the Pencil does, so drop any mark it started.
       if (gestureRef.current?.touch) { gestureRef.current = null; paint(layers); }
       pointersRef.current.clear();
+    }
+    if (tool === "paint") {
+      // A finger paints when it lifts, because a hand can land just before the Pencil does.
+      if (e.pointerType !== "touch") paintAt(pointFrom(e));
+      else if (e.isPrimary !== false) gestureRef.current = { type: "dab", pointer: e.pointerId, at: pointFrom(e), touch: true };
+      return;
     }
     canvasRef.current.setPointerCapture?.(e.pointerId);
     pointersRef.current.set(e.pointerId, pointFrom(e));
@@ -785,6 +802,12 @@ function DrawingCanvas({ scene, onSubmit }) {
 
   const handleUp = (e) => {
     if (e.pointerType === "pen") penRef.current = { down: false, last: e.timeStamp };
+    if (gestureRef.current?.type === "dab" && gestureRef.current.pointer === e.pointerId) {
+      const { at } = gestureRef.current;
+      gestureRef.current = null;
+      if (e.type !== "pointercancel" && !isPalm(e, penRef.current)) paintAt(at);
+      return;
+    }
     if (!pointersRef.current.delete(e.pointerId)) return;
     const g = gestureRef.current;
     if (!g || (g.type === "stroke" && g.pointer !== e.pointerId)) return;
@@ -805,7 +828,7 @@ function DrawingCanvas({ scene, onSubmit }) {
     const ctx = canvas.getContext("2d");
     if (ctx) paintPicture(ctx, layers, { width, height, paper: t.canvasBg, inkFor: inkRef.current.get });
     const labels = layers.filter(l => l.type === "artifact").map(l => ARTIFACTS[l.artifact].label);
-    onSubmit({ image: canvas.toDataURL("image/png"), artifacts: [...new Set(labels)], sceneId: scene.id });
+    onSubmit({ image: canvas.toDataURL("image/png"), artifacts: [...new Set(labels)], layers });
   };
 
   const toolBtn = (on, off) => ({
@@ -913,6 +936,29 @@ function DrawingCanvas({ scene, onSubmit }) {
             }}>{"\u2921"}</div>
           </div>
         )}
+      </div>
+
+      {/* Saving */}
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", minHeight: 48, marginTop: 8 }}>
+        {saveState === "failed" ? (
+          <div role="alert" style={{ fontSize: 14, color: t.danger, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            Your drawing is still here, but it isn&apos;t saved yet. This device may be full. Keep the app open and try again.
+            <button onClick={onRetry} style={toolBtn(false)}>Try again</button>
+          </div>
+        ) : (
+          <div style={{ fontSize: 14, color: t.successText, minWidth: 70 }}>
+            {saveState === "saved" && <Fragment><span aria-hidden="true">{"\u2713 "}</span>Saved</Fragment>}
+          </div>
+        )}
+        {!drawing.inMuseum && (askStartOver ? (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 14, color: t.text }}>
+            Clear this whole drawing?
+            <button onClick={startOver} style={toolBtn(false)}>Yes, clear it</button>
+            <button onClick={() => setAskStartOver(false)} style={toolBtn(true)}>No, keep it</button>
+          </div>
+        ) : (
+          <button onClick={() => setAskStartOver(true)} disabled={layers.length === 0} style={toolBtn(false, layers.length === 0)}>Start over</button>
+        ))}
       </div>
 
       {/* Selected items */}
@@ -1024,7 +1070,7 @@ function DrawingCanvas({ scene, onSubmit }) {
 // ==========================================
 // AI COMPANION — "THE HISTORIAN" (PRD 5.3)
 // ==========================================
-function HistorianCompanion({ scene, drawingData, onContinue }) {
+function HistorianCompanion({ scene, drawingData, saving, onKeepDrawing, onContinue }) {
   const { t } = useTheme();
   const [followUp, setFollowUp] = useState("");
   const [followUpResponse, setFollowUpResponse] = useState("");
@@ -1127,9 +1173,21 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
         </div>
       )}
 
-      <div style={{ marginTop: 16, display: "flex", gap: 8, justifyContent: "flex-end" }}>
+      <div style={{ marginTop: 16, display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button
+          onClick={onKeepDrawing}
+          disabled={saving}
+          style={{
+            padding: "10px 24px", minHeight: 60, background: t.bgCard,
+            color: t.accent, border: `1px solid ${t.primary}`, borderRadius: 30, fontSize: 16,
+            fontFamily: FONT, cursor: "pointer", fontWeight: "bold",
+          }}
+        >
+          Keep drawing
+        </button>
         <button
           onClick={onContinue}
+          disabled={saving}
           style={{
             padding: "10px 24px", minHeight: 60, background: t.cta,
             color: t.ctaText, border: "none", borderRadius: 30, fontSize: 16,
@@ -1249,7 +1307,57 @@ function SceneLibrary({ onSelectScene, completedScenes }) {
 // ==========================================
 // HISTORY MUSEUM — PORTFOLIO (PRD 5.5)
 // ==========================================
-function HistoryMuseum({ museum, onEditCaption }) {
+// Pictures from older versions were saved flat inside the entry. Newer ones are kept with their movable pieces.
+function MuseumPicture({ entry, profileId, onKeepDrawing }) {
+  const { t } = useTheme();
+  const [saved, setSaved] = useState(null);
+
+  useEffect(() => {
+    if (!entry.hasPieces) return;
+    let here = true;
+    loadDrawing(museumKey(profileId, entry.id)).then(d => { if (here) setSaved(d); }, () => {});
+    return () => { here = false; };
+  }, [entry, profileId]);
+
+  const image = entry.image || saved?.image;
+  return (
+    <Fragment>
+      <div style={{
+        height: 200, background: t.canvasBg, display: "flex", alignItems: "center",
+        justifyContent: "center", borderBottom: `1px solid ${t.border}`, position: "relative", overflow: "hidden",
+      }}>
+        {image ? (
+          <img src={image} alt={entry.sceneName} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+        ) : (
+          <span style={{ color: t.textFaint, fontStyle: "italic" }}>Drawing</span>
+        )}
+        {/* Emoji stamps on drawings saved by older versions */}
+        {entry.stamps && entry.stamps.map((st, i) => (
+          <span key={i} style={{ position: "absolute", left: `${20 + (i * 12) % 80}%`, top: `${20 + (i * 17) % 60}%`, fontSize: 22 }}>
+            {st.icon}
+          </span>
+        ))}
+      </div>
+      {entry.hasPieces && (
+        <div style={{ padding: "12px 16px 0" }}>
+          {saved?.unfinished && <div style={{ fontSize: 13, color: t.textSecondary, marginBottom: 8 }}>You have newer changes that aren&apos;t in this picture yet.</div>}
+          <button
+            onClick={() => onKeepDrawing(entry)}
+            aria-label={`Keep drawing ${entry.sceneName}`}
+            style={{
+              padding: "8px 16px", minHeight: 44, borderRadius: 30, cursor: "pointer", fontSize: 14, fontFamily: FONT,
+              border: `1px solid ${t.primary}`, background: t.bgCard, color: t.accent,
+            }}
+          >
+            Keep drawing
+          </button>
+        </div>
+      )}
+    </Fragment>
+  );
+}
+
+function HistoryMuseum({ museum, profileId, onEditCaption, onKeepDrawing }) {
   const { t } = useTheme();
   const isMobile = useIsMobile();
   const [editingId, setEditingId] = useState(null);
@@ -1281,22 +1389,7 @@ function HistoryMuseum({ museum, onEditCaption }) {
               background: t.bgCard, borderRadius: 4, overflow: "hidden",
               border: `1px solid ${t.border}`, boxShadow: t.shadow,
             }}>
-              <div style={{
-                height: 200, background: t.canvasBg, display: "flex", alignItems: "center",
-                justifyContent: "center", borderBottom: `1px solid ${t.border}`, position: "relative", overflow: "hidden",
-              }}>
-                {entry.image ? (
-                  <img src={entry.image} alt={entry.sceneName} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
-                ) : (
-                  <span style={{ color: t.textFaint, fontStyle: "italic" }}>Drawing</span>
-                )}
-                {/* Emoji stamps on drawings saved by older versions */}
-                {entry.stamps && entry.stamps.map((st, i) => (
-                  <span key={i} style={{ position: "absolute", left: `${20 + (i * 12) % 80}%`, top: `${20 + (i * 17) % 60}%`, fontSize: 22 }}>
-                    {st.icon}
-                  </span>
-                ))}
-              </div>
+              <MuseumPicture entry={entry} profileId={profileId} onKeepDrawing={onKeepDrawing} />
               <div style={{ padding: 16 }}>
                 <div style={{ fontSize: 16, fontWeight: "bold", color: t.text }}>{entry.sceneName}</div>
                 <div style={{ fontSize: 12, color: t.textMuted, marginBottom: 8 }}>
@@ -1410,73 +1503,124 @@ export default function App() {
   });
   const [view, setView] = useState("scenes"); // scenes | drawing | museum | passport
   const [activeScene, setActiveScene] = useState(null);
+  const [open, setOpen] = useState(null); // the open drawing: { key, drawing }, and failed if it couldn't be read
+  const [saveState, setSaveState] = useState(null); // saving | saved | failed
   const [drawingData, setDrawingData] = useState(null);
+  const [saving, setSaving] = useState(false); // true while a picture goes into the Museum
+  const [notice, setNotice] = useState("");
   const [userData, setUserData] = useState(() => getProfileData(currentUser?.id));
+  const openKey = useRef(null); // the drawing people are looking at, so a slow answer about another one is ignored
+  const latest = useRef(null); // the newest version of the open drawing
   const isMobile = useIsMobile();
 
   const t = themes.light;
   const themeValue = useMemo(() => ({ t, d: { gap: 16, pad: 16, radius: 10, fontSize: 14, headerSize: 24 } }), [t]);
 
-  const persistData = (data) => {
-    setUserData(data);
-    if (currentUser) saveProfileData(currentUser.id, data);
+  // Saves first and shows it second, so the screen never shows something the device refused to keep.
+  const updateProfile = (profileId, change) => {
+    const data = change(getProfileData(profileId));
+    saveProfileData(profileId, data);
+    if (getCurrentProfile()?.id === profileId) setUserData(data);
+  };
+
+  const goTo = (next) => {
+    openKey.current = null;
+    setOpen(null);
+    setActiveScene(null);
+    setDrawingData(null);
+    setNotice("");
+    setView(next);
   };
 
   const openProfile = (profile) => {
     setCurrentUser(profile);
     setCurrentProfile(profile);
     setUserData(getProfileData(profile.id));
-    setView("scenes");
+    goTo("scenes");
   };
 
   const switchProfile = () => {
     setCurrentUser(null);
     clearCurrentProfile();
-    setView("scenes");
-    setActiveScene(null);
-    setDrawingData(null);
+    goTo("scenes");
   };
 
-  const selectScene = (scene) => {
+  const save = useCallback((key, drawing) => {
+    const report = (state) => { if (openKey.current === key) setSaveState(state); };
+    if (openKey.current === key) setSaveState(state => state === "failed" ? state : "saving"); // a warning stays until a save works
+    saveDrawing(key, drawing).then(() => report("saved"), () => report("failed"));
+  }, []);
+
+  const openDrawing = async (scene, key, blank) => {
+    goTo("drawing");
     setActiveScene(scene);
-    setDrawingData(null);
-    setView("drawing");
+    setSaveState(null);
+    openKey.current = key;
+    try {
+      const drawing = await loadDrawing(key) || blank?.();
+      if (openKey.current !== key) return;
+      if (!drawing) throw new Error("This picture's pieces are missing.");
+      latest.current = drawing;
+      setOpen({ key, drawing });
+      if (isUnsaved(key)) save(key, drawing);
+      else if (drawing.layers.length > 0) setSaveState("saved");
+    } catch {
+      if (openKey.current === key) setOpen({ key, failed: true, retry: () => openDrawing(scene, key, blank) });
+    }
   };
 
-  const handleDrawingSubmit = (data) => {
-    setDrawingData(data);
-  };
+  const selectScene = (scene) => openDrawing(scene, sceneKey(currentUser.id, scene.id),
+    () => newDrawing({ profileId: currentUser.id, sceneId: scene.id, ...pageSize() }));
 
-  const handleSaveToMuseum = () => {
-    if (!activeScene || !drawingData) return;
-    const entry = {
-      id: Date.now().toString(36),
-      sceneId: activeScene.id,
-      sceneName: activeScene.title,
-      period: activeScene.period,
-      image: drawingData.image,
-      artifacts: drawingData.artifacts,
-      caption: "",
-      date: new Date().toISOString(),
-    };
-    const newPassport = userData.passport.includes(activeScene.id)
-      ? userData.passport
-      : [...userData.passport, activeScene.id];
-    persistData({
-      ...userData,
-      museum: [entry, ...userData.museum],
-      passport: newPassport,
-    });
-    setActiveScene(null);
-    setDrawingData(null);
-    setView("museum");
+  const keepDrawingEntry = (entry) =>
+    openDrawing(SCENES.find(s => s.id === entry.sceneId), museumKey(currentUser.id, entry.id));
+
+  const handleChange = useCallback((layers) => {
+    const { key, drawing } = open;
+    latest.current = { ...drawing, layers, updatedAt: new Date().toISOString(), ...(drawing.inMuseum && { unfinished: true }) };
+    save(key, latest.current);
+  }, [open, save]);
+
+  const handleSaveToMuseum = async () => {
+    const { key, drawing } = open;
+    const { profileId, id } = drawing;
+    const home = museumKey(profileId, id);
+    setSaving(true);
+    setNotice("");
+    try {
+      await saveDrawing(home, {
+        ...drawing, layers: drawingData.layers, image: drawingData.image,
+        inMuseum: true, unfinished: false, updatedAt: new Date().toISOString(),
+      });
+      updateProfile(profileId, data => {
+        const artifacts = drawingData.artifacts;
+        const entry = {
+          id, sceneId: activeScene.id, sceneName: activeScene.title, period: activeScene.period,
+          hasPieces: true, artifacts, caption: "", date: new Date().toISOString(),
+        };
+        return {
+          ...data,
+          museum: data.museum.some(m => m.id === id) ? data.museum.map(m => m.id === id ? { ...m, artifacts } : m) : [entry, ...data.museum],
+          passport: data.passport.includes(activeScene.id) ? data.passport : [...data.passport, activeScene.id],
+        };
+      });
+      // Only now is it safe to clear the scene for a new drawing.
+      if (key !== home) saveDrawing(key, null).catch(() => {});
+      if (openKey.current === key) goTo("museum");
+    } catch {
+      if (key !== home) saveDrawing(home, null).catch(() => {});
+      if (openKey.current === key) setNotice("Your picture isn't in the Museum yet, but your drawing is still here. This device may be full. Let's try that again.");
+    }
+    setSaving(false);
   };
 
   const handleEditCaption = (entryId, caption) => {
-    persistData({
-      ...userData,
-      museum: userData.museum.map(m => m.id === entryId ? { ...m, caption } : m),
-    });
+    try {
+      updateProfile(currentUser.id, data => ({ ...data, museum: data.museum.map(m => m.id === entryId ? { ...m, caption } : m) }));
+      setNotice("");
+    } catch {
+      setNotice("Your caption isn't saved yet. This device may be full. Let's try that again.");
+    }
   };
 
   if (!currentUser) {
@@ -1535,7 +1679,7 @@ export default function App() {
             {navItems.map((item, i) => (
               <button
                 key={item.id}
-                onClick={() => { setView(item.id); if (item.id !== "drawing") { setActiveScene(null); setDrawingData(null); } }}
+                onClick={() => goTo(item.id)}
                 aria-current={view === item.id ? "page" : undefined}
                 style={{
                   flex: isMobile ? 1 : "none", minHeight: 48, padding: isMobile ? "6px 4px" : "6px 28px",
@@ -1556,6 +1700,12 @@ export default function App() {
 
         {/* Content */}
         <div style={{ maxWidth: 1100, margin: "0 auto", padding: isMobile ? 16 : 28 }}>
+          {notice && (
+            <div role="alert" style={{
+              marginBottom: 16, padding: "12px 16px", fontSize: 15, color: t.danger, background: t.bgCard,
+              border: `1px solid ${t.danger}`, borderRadius: 4,
+            }}>{notice}</div>
+          )}
           {view === "scenes" && (
             <SceneLibrary onSelectScene={selectScene} completedScenes={userData.passport} />
           )}
@@ -1563,7 +1713,7 @@ export default function App() {
           {view === "drawing" && activeScene && (
             <div>
               <button
-                onClick={() => { setView("scenes"); setActiveScene(null); setDrawingData(null); }}
+                onClick={() => goTo("scenes")}
                 style={{
                   background: t.bgCard, border: `1px solid ${t.primary}`, borderRadius: 30,
                   padding: "6px 16px", minHeight: 44, cursor: "pointer", color: t.accent,
@@ -1573,15 +1723,41 @@ export default function App() {
                 &larr; Back to Scenes
               </button>
 
-              {!drawingData ? (
-                <DrawingCanvas
-                  scene={activeScene}
-                  onSubmit={handleDrawingSubmit}
-                />
-              ) : (
+              {!open && <div style={{ fontSize: 16, color: t.textSecondary, padding: 24 }}>Getting your drawing&hellip;</div>}
+              {open?.failed && (
+                <div role="alert" style={{ fontSize: 16, color: t.text, padding: 24, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 4 }}>
+                  <div style={{ marginBottom: 12 }}>We couldn&apos;t open this drawing just now. Nothing has been erased.</div>
+                  <button
+                    onClick={open.retry}
+                    style={{
+                      padding: "10px 24px", minHeight: 60, borderRadius: 30, cursor: "pointer", border: "none",
+                      background: t.primary, color: t.primaryText, fontSize: 16, fontFamily: FONT, fontWeight: "bold",
+                    }}
+                  >
+                    Let&apos;s try that again
+                  </button>
+                </div>
+              )}
+              {/* The drawing stays in place behind the Historian, so Keep drawing brings back everything, undo included. */}
+              {open?.drawing && (
+                <div style={{ display: drawingData ? "none" : "block" }}>
+                  <DrawingCanvas
+                    key={open.key}
+                    scene={activeScene}
+                    drawing={open.drawing}
+                    saveState={saveState}
+                    onChange={handleChange}
+                    onRetry={() => save(open.key, latest.current)}
+                    onSubmit={setDrawingData}
+                  />
+                </div>
+              )}
+              {drawingData && (
                 <HistorianCompanion
                   scene={activeScene}
                   drawingData={drawingData}
+                  saving={saving}
+                  onKeepDrawing={() => { setNotice(""); setDrawingData(null); }}
                   onContinue={handleSaveToMuseum}
                 />
               )}
@@ -1589,7 +1765,7 @@ export default function App() {
           )}
 
           {view === "museum" && (
-            <HistoryMuseum museum={userData.museum} onEditCaption={handleEditCaption} />
+            <HistoryMuseum museum={userData.museum} profileId={currentUser.id} onEditCaption={handleEditCaption} onKeepDrawing={keepDrawingEntry} />
           )}
 
           {view === "passport" && (

@@ -30,10 +30,15 @@ Scenebuilder/
 │   ├── main.jsx                    # React DOM entry point with ErrorBoundary
 │   ├── index.css                   # Global CSS reset
 │   ├── App.jsx                     # All screens (single-file)
-│   ├── profiles.js                 # Profiles and saved work in localStorage
+│   ├── profiles.js                 # Profiles, captions and passport in localStorage
+│   ├── drawings.js                 # Saves and loads drawings in IndexedDB
 │   ├── artifacts.js                # Artifact pictures by time period, and their license credit
 │   ├── drawing.js                  # Picture layers, undo, painting, Apple Pencil input rules
 │   ├── drawing.test.js             # Drawing and artifact tests
+│   ├── drawings.test.js            # Tests for saving, full storage and newer versions
+│   ├── saving.test.jsx             # Tests that no drawing is lost, screen by screen
+│   ├── testHelpers.js              # Shared test steps; find buttons with these, not by role (slow)
+│   ├── fakeDeviceStorage.js        # Stand-in for IndexedDB in tests
 │   └── App.test.jsx                # Profile, library and artifact screen tests
 └── dist/                           # Production build output (gitignored)
 ```
@@ -81,7 +86,8 @@ Theme colors defined in the `themes.light` object. Each provides named color tok
 - **SCENES** — 10 launch scenes with title, period, location, grade band, era, scene-setter text, prompt, artifacts, and accuracy criteria
 - **ERAS** and **ARTIFACTS** (`src/artifacts.js`) — time periods in order, and 189 one-color artifact pictures. Most are from game-icons.net under CC BY 3.0, so `ARTIFACT_CREDIT` must stay visible in the app
 - **PROFILE_BACKGROUNDS** — Rotating historical event backgrounds for the profile screen
-- **User data** persisted per user in localStorage (drawings, passport stamps, museum entries)
+- **User data** persisted per user in localStorage (passport stamps, Museum entries with captions)
+- **Drawings** persisted per user in IndexedDB, as movable layers. Pictures saved before this are flat images inside their Museum entry and must keep working
 
 ### Navigation
 
@@ -89,11 +95,19 @@ View routing is state-driven via `view` in `App`. Views: `scenes`, `drawing`, `m
 
 ### Profiles
 
-- `src/profiles.js` is the only place that reads or writes profiles and saved work
+- `src/profiles.js` is the only place that reads or writes profiles and their progress
 - Profiles are stored in localStorage under `dth_users`, and the open one under `dth_current_user`
-- Each profile's drawings/progress stored under `dth_data_{profileId}`, so never change a profile's id
+- Each profile's progress and Museum entries stored under `dth_data_{profileId}`, so never change a profile's id
 - A profile is a name, opened with a tap. Never ask for or store a password
 - `removeSavedPasswords()` runs on every start and turns accounts from older versions into profiles
+
+### Saving drawings
+
+- `src/drawings.js` is the only place that reads or writes drawings. Save after every finished change, never behind a button
+- Each profile has one open drawing per scene (`{profileId}/scene/{sceneId}`), which moves to `{profileId}/museum/{id}` when it goes into the Museum
+- If a drawing can't be read, say so. Never open a blank one in its place, because saving that would erase the real one
+- Saved drawings name artifacts and number their painted parts, so never remove an artifact's id or reorder its pieces in `ARTIFACTS`
+- When you change the saved format, raise `VERSION` and keep opening older versions
 
 ## Git Workflow
 
@@ -148,4 +162,4 @@ Rules for the main session:
   - No third-party SDKs, fonts, ads, analytics or tracking on any screen.
 - Team files: `docs/team/` (PRD, backlog, design guide and specs, sprints, releases, OKRs, metrics, branch protection, weekly check, agent review).
 
-Stack: React 19 + Vite 7 single-page web app, all UI in `src/App.jsx`, data in localStorage. Platform: a web app wrapped for the App Store (Alex's decision, 2026-12-28), not a native iOS rewrite. The wrapper (for example Capacitor) isn't set up yet. Tests: `npm test`. Lint: `npm run lint`. Build: `npm run build`. CI runs all three on every pull request.
+Stack: React 19 + Vite 7 single-page web app, all UI in `src/App.jsx`, drawings in IndexedDB and the rest in localStorage. Platform: a web app wrapped for the App Store (Alex's decision, 2026-12-28), not a native iOS rewrite. The wrapper (for example Capacitor) isn't set up yet. Tests: `npm test`. Lint: `npm run lint`. Build: `npm run build`. CI runs all three on every pull request.
