@@ -1,8 +1,14 @@
-import { useState, useMemo, useEffect, useRef, createContext, useContext, Fragment } from "react";
+import { useState, useMemo, useEffect, useRef, useReducer, useCallback, createContext, useContext, memo, Fragment } from "react";
 import {
   getProfiles, getCurrentProfile, setCurrentProfile, clearCurrentProfile,
   getProfileData, saveProfileData, createProfile, removeSavedPasswords,
 } from "./profiles.js";
+import { ARTIFACTS, ARTIFACT_CREDIT, ERAS } from "./artifacts.js";
+import {
+  addArtifact, addEraserStroke, addStroke, addText, artifactPieces, boxOf, createInkCache, emptyHistory, groupBox,
+  historyReducer, isBlankText, isPalm, itemAt, layerItems, lineColorFor, lineWidth, measureText, newSurface,
+  paintDot, paintPicture, paintSegment, removeItems, scaleItems, setUpStroke, shiftItems, updateItems,
+} from "./drawing.js";
 
 // ==========================================
 // PERSISTED STATE HOOK
@@ -27,18 +33,21 @@ function useIsMobile(breakpoint = 768) {
 // ==========================================
 // THEME
 // ==========================================
+const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+
 const themes = {
   light: {
-    bg: "#FFF8F0", bgAlt: "#FFFDF7", bgCard: "#FFFFFF", bgInput: "#F8F3EC", bgHover: "#F0E8DC",
-    border: "#E8D8C4", borderLight: "#F0E8DC", borderAccent: "#C4A77D",
-    text: "#2C1810", textSecondary: "#5C4033", textMuted: "#8B7355", textFaint: "#B8A88A",
-    primary: "#D35400", primaryLight: "#E67E22", primaryHover: "#E8650A", primaryText: "#FFFFFF",
-    accent: "#2980B9", accentBg: "rgba(41,128,185,0.08)",
-    success: "#27AE60", successBg: "rgba(39,174,96,0.1)", successText: "#1E8449",
+    bg: "#F2F2F2", bgAlt: "#FAFAFA", bgCard: "#FFFFFF", bgInput: "#FFFFFF", bgHover: "#E8F4FC",
+    border: "#D0D3D9", borderLight: "#E6E8EB", borderAccent: "#0076BC",
+    text: "#1F2430", textSecondary: "#424657", textMuted: "#565B6B", textFaint: "#656A79",
+    primary: "#0076BC", primaryLight: "#A5DCFF", primaryHover: "#00639E", primaryDark: "#00558A", primaryText: "#FFFFFF",
+    cta: "#C4202B", ctaText: "#FFFFFF",
+    accent: "#0069A8", accentBg: "#E8F4FC",
+    success: "#27AE60", successBg: "#E3F4EA", successText: "#17693A",
     warning: "#F39C12", warningBg: "rgba(243,156,18,0.1)",
-    danger: "#C0392B", dangerBg: "rgba(192,57,43,0.08)",
+    danger: "#B3261E", dangerBg: "rgba(179,38,30,0.08)",
     gold: "#D4A017", goldBg: "rgba(212,160,23,0.12)",
-    shadow: "0 2px 8px rgba(44,24,16,0.06)", shadowLg: "0 8px 32px rgba(44,24,16,0.1)",
+    shadow: "0 1px 3px rgba(31,36,48,0.12)", shadowLg: "0 4px 14px rgba(31,36,48,0.18)",
     canvasBg: "#FFF9F0",
   },
 };
@@ -52,13 +61,14 @@ const useTheme = () => useContext(ThemeContext);
 const SCENES = [
   {
     id: "boston-tea-party",
+    era: "revolution",
     title: "The Boston Tea Party",
     period: "December 16, 1773",
     location: "Boston Harbor, Massachusetts",
     gradeBand: "5th",
     setter: "It is midnight in Boston Harbor. The moonlight catches the silhouettes of colonists disguised as Mohawk warriors, creeping aboard three British merchant ships loaded with tea.",
     prompt: "Draw what you see as a time-traveling reporter at the Boston Tea Party.",
-    stamps: ["colonist", "ship", "tea_crate", "moon", "harbor", "torch", "flag", "barrel"],
+    artifacts: ["tall_ship", "tea_crate", "dock", "tricorn", "torch", "lantern", "barrel", "moon", "person", "flag", "feather", "teapot"],
     accuracyCriteria: [
       "Ships in Boston Harbor (3 ships: Dartmouth, Eleanor, Beaver)",
       "Colonists disguised as Mohawk — feathers, face paint",
@@ -70,13 +80,14 @@ const SCENES = [
   },
   {
     id: "underground-railroad",
+    era: "civilwar",
     title: "Underground Railroad Safe House",
     period: "1850s",
     location: "A farmhouse in Ohio",
     gradeBand: "5th",
     setter: "A lantern flickers in the window of a farmhouse on the outskirts of town — the secret signal that this stop on the Underground Railroad is safe tonight.",
     prompt: "Draw the scene inside or outside an Underground Railroad safe house.",
-    stamps: ["lantern", "farmhouse", "quilt", "star", "person", "wagon", "tree", "candle"],
+    artifacts: ["farmhouse", "barn", "oil_lantern", "candle", "north_star", "person", "walker", "group", "covered_wagon", "tree", "door", "moon"],
     accuracyCriteria: [
       "A safe house — could be farmhouse, barn, or church",
       "Lantern or candle in window as a signal",
@@ -88,13 +99,14 @@ const SCENES = [
   },
   {
     id: "lewis-clark",
+    era: "expansion",
     title: "Lewis & Clark Expedition Camp",
     period: "1804–1806",
     location: "Along the Missouri River",
     gradeBand: "5th",
     setter: "Captain Lewis sketches a strange new plant in his journal while the Corps of Discovery sets up camp on the banks of the wide Missouri, surrounded by a landscape no European-American has mapped before.",
     prompt: "Draw the Lewis & Clark expedition camp along the Missouri River.",
-    stamps: ["tent", "canoe", "river", "journal", "compass", "campfire", "eagle", "bison"],
+    artifacts: ["canoe", "camp_tent", "river", "journal", "compass", "campfire", "eagle", "bison", "explorer", "bear", "pine", "beaver"],
     accuracyCriteria: [
       "Camp along a river (Missouri)",
       "Tents or shelters for the Corps of Discovery",
@@ -106,13 +118,14 @@ const SCENES = [
   },
   {
     id: "moon-landing",
+    era: "space",
     title: "Moon Landing",
     period: "July 20, 1969",
     location: "Sea of Tranquility, The Moon",
     gradeBand: "6th–8th",
     setter: "\"That's one small step for man, one giant leap for mankind.\" Commander Neil Armstrong's boot touches the powdery gray surface of the Moon as 600 million people watch on television back on Earth.",
     prompt: "Draw what the Moon Landing looked like on July 20, 1969.",
-    stamps: ["astronaut", "lunar_module", "flag_us", "earth", "footprint", "moon_surface", "helmet", "antenna"],
+    artifacts: ["astronaut", "lunar_module", "us_flag", "earth", "footprint", "capsule", "space_helmet", "rocket", "radio_tower", "tv", "stars", "satellite"],
     accuracyCriteria: [
       "Lunar Module (Eagle) on the Moon's surface",
       "Astronaut in spacesuit (Neil Armstrong or Buzz Aldrin)",
@@ -124,13 +137,14 @@ const SCENES = [
   },
   {
     id: "ellis-island",
+    era: "early1900s",
     title: "Ellis Island Arrival",
     period: "Early 1900s",
     location: "Ellis Island, New York Harbor",
     gradeBand: "5th",
     setter: "After weeks at sea in a cramped ship, you finally see her through the fog — the Statue of Liberty. Thousands of immigrants clutch their bags and papers, hoping to start a new life in America.",
     prompt: "Draw the scene as immigrants arrive at Ellis Island in the early 1900s.",
-    stamps: ["statue_liberty", "steamship", "suitcase", "family", "building", "flag_us", "bridge", "doctor"],
+    artifacts: ["liberty", "steamship", "suitcase", "immigrants", "travel_bag", "papers", "ticket", "stethoscope", "city", "us_flag", "dress", "fedora"],
     accuracyCriteria: [
       "Statue of Liberty visible from the harbor",
       "Large steamship carrying immigrants",
@@ -142,13 +156,14 @@ const SCENES = [
   },
   {
     id: "civil-war-camp",
+    era: "civilwar",
     title: "Civil War Battlefield Camp",
     period: "1861–1865",
     location: "A Union or Confederate camp",
     gradeBand: "6th–8th",
     setter: "The campfire crackles as soldiers write letters home by candlelight. Tomorrow they march again. A drum and fife sit silent beside a row of white tents stretching to the treeline.",
     prompt: "Draw a Civil War camp the night before a battle.",
-    stamps: ["tent", "soldier", "campfire", "cannon", "flag_us", "flag_conf", "drum", "horse"],
+    artifacts: ["camp_tent", "officer_tent", "campfire", "drum", "fife", "cannon", "letter", "candle", "horse", "us_flag", "flag", "cooking_pot"],
     accuracyCriteria: [
       "Military tents (white canvas A-frame tents)",
       "Soldiers in Union blue or Confederate gray uniforms",
@@ -160,13 +175,14 @@ const SCENES = [
   },
   {
     id: "columbian-exchange",
+    era: "exploration",
     title: "The Columbian Exchange",
     period: "Late 1400s–1500s",
     location: "A New World trading post",
     gradeBand: "6th–8th",
     setter: "A bustling market where two worlds meet for the first time. European traders spread out bolts of cloth and metal tools while Indigenous people display corn, tomatoes, and cacao — goods that will reshape the entire planet.",
     prompt: "Draw a market scene showing the Columbian Exchange — goods moving between the Old World and New World.",
-    stamps: ["corn", "tomato", "horse", "ship", "trader", "cloth", "gold", "cacao"],
+    artifacts: ["caravel", "corn", "tomato", "potato", "chili", "horse", "wheat", "cow", "trade", "silk", "coins", "basket"],
     accuracyCriteria: [
       "Market or trading post setting",
       "New World goods — corn, potatoes, tomatoes, cacao, tobacco",
@@ -178,13 +194,14 @@ const SCENES = [
   },
   {
     id: "ancient-rome",
+    era: "ancient",
     title: "Ancient Rome — A Day in the Forum",
     period: "100 CE",
     location: "The Roman Forum, Rome",
     gradeBand: "6th–8th",
     setter: "The Forum buzzes with life. Senators debate under marble columns, merchants hawk spices from distant provinces, and a street performer juggles near a towering statue of Emperor Trajan.",
     prompt: "Draw a busy day in the Roman Forum around 100 CE.",
-    stamps: ["column", "senator", "merchant", "fountain", "arch", "statue", "chariot", "toga_person"],
+    artifacts: ["column", "temple", "citizen", "emperor", "chariot", "bust", "roman_fountain", "colosseum", "laurel", "amphora", "spices", "speaker"],
     accuracyCriteria: [
       "Roman Forum — open public space with buildings",
       "Marble columns and arches (triumphal arch)",
@@ -196,13 +213,14 @@ const SCENES = [
   },
   {
     id: "silk-road",
+    era: "silkroad",
     title: "The Silk Road — A Trading Post",
     period: "200 BCE – 1400 CE",
     location: "A caravanserai in Central Asia",
     gradeBand: "6th–8th",
     setter: "Camels groan under loads of silk, spices, and jade as a dusty caravan arrives at a walled trading post where merchants from China, Persia, India, and Rome haggle over treasures from across the known world.",
     prompt: "Draw a trading post along the Silk Road.",
-    stamps: ["camel", "merchant", "silk", "spice", "wall", "tent", "map", "pottery"],
+    artifacts: ["camel", "desert_camp", "silk", "spices", "gate", "wall", "vase", "coins", "map", "donkey", "palm", "scroll"],
     accuracyCriteria: [
       "Caravanserai or walled trading post",
       "Camels (primary transport animal)",
@@ -214,13 +232,14 @@ const SCENES = [
   },
   {
     id: "wwii-homefront",
+    era: "ww2",
     title: "WWII Homefront",
     period: "1941–1945",
     location: "An American city or town",
     gradeBand: "5th",
     setter: "With the men overseas, women tie back their hair and step up to the factory floor. \"We Can Do It!\" posters line the walls as rivets fly and victory gardens grow in every backyard.",
     prompt: "Draw a scene from the American WWII homefront — a factory, victory garden, or neighborhood.",
-    stamps: ["rosie", "factory", "garden", "poster", "flag_us", "radio", "ration_book", "airplane"],
+    artifacts: ["factory", "rosie", "arm", "worker", "wrench", "radio", "watering_can", "carrot", "us_flag", "ration_can", "newspaper", "airplane"],
     accuracyCriteria: [
       "Factory with women workers (Rosie the Riveter inspiration)",
       "Victory garden — vegetable garden at home",
@@ -232,86 +251,9 @@ const SCENES = [
   },
 ];
 
-// ==========================================
-// STAMP CATALOG (PRD 5.2)
-// ==========================================
-const STAMP_CATALOG = {
-  // People
-  colonist: { icon: "\u{1F9D1}", label: "Colonist", category: "people" },
-  person: { icon: "\u{1F9D1}", label: "Person", category: "people" },
-  soldier: { icon: "\uD83D\uDC82", label: "Soldier", category: "people" },
-  astronaut: { icon: "\u{1F9D1}\u200D\uD83D\uDE80", label: "Astronaut", category: "people" },
-  merchant: { icon: "\u{1F9D1}\u200D\uD83D\uDCBC", label: "Merchant", category: "people" },
-  senator: { icon: "\uD83D\uDC64", label: "Senator", category: "people" },
-  family: { icon: "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67\u200D\uD83D\uDC66", label: "Family", category: "people" },
-  trader: { icon: "\uD83E\uDD1D", label: "Trader", category: "people" },
-  rosie: { icon: "\uD83D\uDCAA", label: "Rosie Worker", category: "people" },
-  doctor: { icon: "\u{1FA7A}", label: "Doctor", category: "people" },
-  toga_person: { icon: "\uD83C\uDFDB", label: "Roman Citizen", category: "people" },
-  // Structures
-  ship: { icon: "\u26F5", label: "Ship", category: "structures" },
-  steamship: { icon: "\uD83D\uDEA2", label: "Steamship", category: "structures" },
-  farmhouse: { icon: "\uD83C\uDFE0", label: "Farmhouse", category: "structures" },
-  tent: { icon: "\u26FA", label: "Tent", category: "structures" },
-  building: { icon: "\uD83C\uDFE2", label: "Building", category: "structures" },
-  factory: { icon: "\uD83C\uDFED", label: "Factory", category: "structures" },
-  arch: { icon: "\uD83C\uDFDB", label: "Arch", category: "structures" },
-  column: { icon: "\uD83C\uDFDB", label: "Column", category: "structures" },
-  wall: { icon: "\u{1F9F1}", label: "Wall", category: "structures" },
-  lunar_module: { icon: "\uD83D\uDEF8", label: "Lunar Module", category: "structures" },
-  bridge: { icon: "\uD83C\uDF09", label: "Bridge", category: "structures" },
-  fountain: { icon: "\u26F2", label: "Fountain", category: "structures" },
-  // Vehicles & Animals
-  canoe: { icon: "\uD83D\uDEF6", label: "Canoe", category: "vehicles" },
-  horse: { icon: "\uD83D\uDC34", label: "Horse", category: "vehicles" },
-  chariot: { icon: "\uD83C\uDFC7", label: "Chariot", category: "vehicles" },
-  camel: { icon: "\uD83D\uDC2A", label: "Camel", category: "vehicles" },
-  wagon: { icon: "\uD83D\uDED2", label: "Wagon", category: "vehicles" },
-  eagle: { icon: "\u{1F985}", label: "Eagle", category: "vehicles" },
-  bison: { icon: "\u{1F9AC}", label: "Bison", category: "vehicles" },
-  airplane: { icon: "\u2708\uFE0F", label: "Airplane", category: "vehicles" },
-  // Objects
-  tea_crate: { icon: "\uD83D\uDCE6", label: "Tea Crate", category: "objects" },
-  lantern: { icon: "\uD83C\uDFEE", label: "Lantern", category: "objects" },
-  candle: { icon: "\uD83D\uDD6F", label: "Candle", category: "objects" },
-  torch: { icon: "\uD83D\uDD25", label: "Torch", category: "objects" },
-  journal: { icon: "\uD83D\uDCD3", label: "Journal", category: "objects" },
-  compass: { icon: "\u{1F9ED}", label: "Compass", category: "objects" },
-  suitcase: { icon: "\u{1F9F3}", label: "Suitcase", category: "objects" },
-  cannon: { icon: "\uD83D\uDCA3", label: "Cannon", category: "objects" },
-  drum: { icon: "\u{1F941}", label: "Drum", category: "objects" },
-  flag_us: { icon: "\uD83C\uDDFA\uD83C\uDDF8", label: "US Flag", category: "objects" },
-  flag_conf: { icon: "\uD83C\uDFF4", label: "Flag", category: "objects" },
-  corn: { icon: "\uD83C\uDF3D", label: "Corn", category: "objects" },
-  tomato: { icon: "\uD83C\uDF45", label: "Tomato", category: "objects" },
-  gold: { icon: "\u{1FA99}", label: "Gold", category: "objects" },
-  cacao: { icon: "\u{1FAD8}", label: "Cacao", category: "objects" },
-  cloth: { icon: "\u{1F9F5}", label: "Cloth", category: "objects" },
-  silk: { icon: "\uD83C\uDF80", label: "Silk", category: "objects" },
-  spice: { icon: "\u{1FAD9}", label: "Spices", category: "objects" },
-  pottery: { icon: "\uD83C\uDFFA", label: "Pottery", category: "objects" },
-  map: { icon: "\uD83D\uDDFA", label: "Map", category: "objects" },
-  poster: { icon: "\uD83D\uDCCB", label: "Poster", category: "objects" },
-  radio: { icon: "\uD83D\uDCFB", label: "Radio", category: "objects" },
-  ration_book: { icon: "\uD83D\uDCD2", label: "Ration Book", category: "objects" },
-  helmet: { icon: "\u26D1", label: "Helmet", category: "objects" },
-  antenna: { icon: "\uD83D\uDCE1", label: "Antenna", category: "objects" },
-  quilt: { icon: "\u{1F9F6}", label: "Quilt", category: "objects" },
-  barrel: { icon: "\uD83D\uDEE2", label: "Barrel", category: "objects" },
-  statue: { icon: "\uD83D\uDDFD", label: "Statue", category: "objects" },
-  // Nature
-  moon: { icon: "\uD83C\uDF19", label: "Moon", category: "nature" },
-  star: { icon: "\u2B50", label: "Star", category: "nature" },
-  tree: { icon: "\uD83C\uDF33", label: "Tree", category: "nature" },
-  river: { icon: "\uD83C\uDF0A", label: "River", category: "nature" },
-  campfire: { icon: "\uD83D\uDD25", label: "Campfire", category: "nature" },
-  harbor: { icon: "\uD83C\uDF05", label: "Harbor", category: "nature" },
-  moon_surface: { icon: "\uD83C\uDF11", label: "Moon Surface", category: "nature" },
-  earth: { icon: "\uD83C\uDF0D", label: "Earth", category: "nature" },
-  footprint: { icon: "\uD83D\uDC63", label: "Footprint", category: "nature" },
-  garden: { icon: "\uD83C\uDF3B", label: "Garden", category: "nature" },
-  statue_liberty: { icon: "\uD83D\uDDFD", label: "Statue of Liberty", category: "nature" },
-};
+const SCENES_BY_ERA = ERAS
+  .map(era => ({ ...era, scenes: SCENES.filter(s => s.era === era.id) }))
+  .filter(era => era.scenes.length > 0);
 
 // ==========================================
 // PROFILE BACKGROUNDS — HISTORICAL EVENTS
@@ -365,6 +307,7 @@ const PROFILE_BACKGROUNDS = [
 // PROFILE PICKER (PRD: historical background, multi-user, iPad icon)
 // ==========================================
 function ProfilePicker({ onOpen }) {
+  const { t } = useTheme();
   const [mode, setMode] = useState("select");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -381,33 +324,37 @@ function ProfilePicker({ onOpen }) {
   const s = {
     page: {
       minHeight: "100vh", background: bg.gradient, display: "flex", flexDirection: "column",
-      alignItems: "center", justifyContent: "center", fontFamily: "'Georgia', serif",
-      padding: isMobile ? 16 : 40, position: "relative", overflow: "hidden",
+      fontFamily: FONT, position: "relative", overflow: "hidden",
     },
     overlay: {
-      position: "absolute", inset: 0,
-      background: "radial-gradient(ellipse at 30% 70%, transparent 0%, rgba(0,0,0,0.5) 100%)",
-      pointerEvents: "none",
+      position: "absolute", inset: 0, background: "rgba(0,0,0,0.45)", pointerEvents: "none",
+    },
+    masthead: {
+      position: "relative", zIndex: 1, background: t.primary, color: t.primaryText,
+      padding: "14px 20px", fontSize: isMobile ? 18 : 22, fontWeight: "bold", letterSpacing: 0.5,
+    },
+    body: {
+      position: "relative", zIndex: 1, flex: 1, display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center", padding: isMobile ? 16 : 40,
     },
     card: {
-      background: "rgba(255,253,247,0.96)", borderRadius: 20,
+      background: t.bgCard, borderRadius: 6, borderTop: `6px solid ${t.primary}`,
       padding: isMobile ? 24 : 36, width: isMobile ? "100%" : 400, maxWidth: "100%",
-      boxShadow: "0 24px 80px rgba(0,0,0,0.35)", position: "relative", zIndex: 1,
-      border: "1px solid rgba(212,165,116,0.25)",
+      boxShadow: t.shadowLg,
     },
     input: {
-      width: "100%", padding: "12px 16px", border: "1px solid #D4C5A9", borderRadius: 10,
-      fontSize: 16, fontFamily: "'Georgia', serif", background: "#FFFDF7", color: "#2C1810",
-      outline: "none", boxSizing: "border-box", marginBottom: 12,
+      width: "100%", padding: "12px 16px", border: `1px solid ${t.textMuted}`, borderRadius: 4,
+      fontSize: 16, fontFamily: FONT, background: t.bgInput, color: t.text,
+      boxSizing: "border-box", marginBottom: 12,
     },
     btnPrimary: {
-      width: "100%", minHeight: 60, padding: 14, background: "linear-gradient(135deg, #A84300, #B84A00)",
-      color: "#FFF", border: "none", borderRadius: 10, fontSize: 18, fontFamily: "'Georgia', serif",
-      fontWeight: "bold", cursor: "pointer", marginTop: 8, letterSpacing: 0.5,
+      width: "100%", minHeight: 60, padding: 14, background: t.cta,
+      color: t.ctaText, border: "none", borderRadius: 30, fontSize: 18, fontFamily: FONT,
+      fontWeight: "bold", cursor: "pointer", marginTop: 8,
     },
     btnSecondary: {
-      width: "100%", minHeight: 44, padding: 12, background: "transparent", color: "#8B4513",
-      border: "1px solid #D4C5A9", borderRadius: 10, fontSize: 14, fontFamily: "'Georgia', serif",
+      width: "100%", minHeight: 44, padding: 12, background: "transparent", color: t.accent,
+      border: `1px solid ${t.primary}`, borderRadius: 30, fontSize: 14, fontFamily: FONT,
       cursor: "pointer", marginTop: 8,
     },
   };
@@ -415,28 +362,30 @@ function ProfilePicker({ onOpen }) {
   return (
     <div style={s.page}>
       <div style={s.overlay} />
+      <div style={s.masthead}>Drawn to History</div>
+
+      <div style={s.body}>
 
       {/* Historical event header */}
-      <div style={{ position: "relative", zIndex: 1, textAlign: "center", marginBottom: 28, color: "#F0E6D2" }}>
+      <div style={{ textAlign: "center", marginBottom: 28, color: t.primaryText }}>
         <div style={{ fontSize: 48, marginBottom: 8 }}>{bg.illustration}</div>
-        <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 4, opacity: 0.6, marginBottom: 6 }}>Drawn to History</div>
         <div style={{ fontSize: isMobile ? 18 : 22, fontWeight: "bold" }}>{bg.title}</div>
-        <div style={{ fontSize: 13, opacity: 0.6, marginTop: 4 }}>{bg.year} &mdash; {bg.figures}</div>
+        <div style={{ fontSize: 14, marginTop: 4 }}>{bg.year} &mdash; {bg.figures}</div>
       </div>
 
       <div style={s.card}>
         {mode === "select" && (
           <Fragment>
-            <div style={{ fontSize: 26, fontWeight: "bold", color: "#2C1810", textAlign: "center", marginBottom: 4 }}>
+            <div style={{ fontSize: 26, fontWeight: "bold", color: t.text, textAlign: "center", marginBottom: 4 }}>
               Welcome, Historian!
             </div>
-            <div style={{ fontSize: 14, color: "#8B7355", textAlign: "center", marginBottom: 24, fontStyle: "italic" }}>
+            <div style={{ fontSize: 14, color: t.textMuted, textAlign: "center", marginBottom: 24 }}>
               Draw your way through history
             </div>
 
             {profiles.length > 0 && (
               <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: 16, color: "#5C4033", marginBottom: 8 }}>Who&apos;s drawing today?</div>
+                <div style={{ fontSize: 16, color: t.textSecondary, marginBottom: 8 }}>Who&apos;s drawing today?</div>
                 {profiles.map((p, idx) => (
                   <button
                     key={p.id}
@@ -444,13 +393,13 @@ function ProfilePicker({ onOpen }) {
                     aria-label={`Open ${p.displayName}`}
                     onClick={() => onOpen(p)}
                     style={{
-                      width: "100%", minHeight: 68, textAlign: "left", fontFamily: "'Georgia', serif",
+                      width: "100%", minHeight: 68, textAlign: "left", fontFamily: FONT,
                       display: "flex", alignItems: "center", gap: 12, padding: "12px 14px",
-                      border: "1px solid #D4C5A9", borderRadius: 12, cursor: "pointer",
-                      background: "#FFFDF7", marginBottom: 8, transition: "all 0.15s",
+                      border: `1px solid ${t.border}`, borderRadius: 4, cursor: "pointer",
+                      background: t.bgCard, marginBottom: 8, transition: "all 0.15s",
                     }}
-                    onMouseEnter={e => { e.currentTarget.style.borderColor = "#D35400"; e.currentTarget.style.background = "#FFF5EB"; }}
-                    onMouseLeave={e => { e.currentTarget.style.borderColor = "#D4C5A9"; e.currentTarget.style.background = "#FFFDF7"; }}
+                    onMouseEnter={e => { e.currentTarget.style.borderColor = t.primary; e.currentTarget.style.background = t.bgHover; }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = t.border; e.currentTarget.style.background = t.bgCard; }}
                   >
                     <div style={{
                       width: 42, height: 42, borderRadius: "50%",
@@ -460,8 +409,8 @@ function ProfilePicker({ onOpen }) {
                     }}>
                       {p.displayName.charAt(0).toUpperCase()}
                     </div>
-                    <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 18, fontWeight: "bold", color: "#2C1810" }}>{p.displayName}</div>
-                    <div style={{ fontSize: 20, color: "#B8A88A" }}>&#8250;</div>
+                    <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 18, fontWeight: "bold", color: t.text }}>{p.displayName}</div>
+                    <div style={{ fontSize: 20, color: t.primary }}>&#8250;</div>
                   </button>
                 ))}
               </div>
@@ -473,259 +422,543 @@ function ProfilePicker({ onOpen }) {
 
         {mode === "create" && (
           <Fragment>
-            <div style={{ fontSize: 24, fontWeight: "bold", color: "#2C1810", textAlign: "center", marginBottom: 4 }}>New Profile</div>
-            <label htmlFor="profile-name" style={{ display: "block", fontSize: 16, color: "#5C4033", textAlign: "center", marginBottom: 16 }}>What should we call you?</label>
+            <div style={{ fontSize: 24, fontWeight: "bold", color: t.text, textAlign: "center", marginBottom: 4 }}>New Profile</div>
+            <label htmlFor="profile-name" style={{ display: "block", fontSize: 16, color: t.textSecondary, textAlign: "center", marginBottom: 16 }}>What should we call you?</label>
             <input id="profile-name" style={s.input} placeholder="First name or nickname" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === "Enter" && handleCreate()} autoComplete="off" autoFocus />
-            {error && <div role="alert" style={{ color: "#C0392B", fontSize: 14, textAlign: "center", marginBottom: 8 }}>{error}</div>}
+            {error && <div role="alert" style={{ color: t.danger, fontSize: 14, textAlign: "center", marginBottom: 8 }}>{error}</div>}
             <button style={s.btnPrimary} onClick={handleCreate}>Start Exploring</button>
             <button style={s.btnSecondary} onClick={() => { setMode("select"); setError(""); }}>Back</button>
           </Fragment>
         )}
       </div>
 
-      <div style={{ position: "relative", zIndex: 1, marginTop: 20, fontSize: 11, color: "rgba(240,230,210,0.35)" }}>
+      <div style={{ marginTop: 20, fontSize: 12, color: t.primaryText }}>
         Drawn to History v1.0 &mdash; Historical Scene Builder
+      </div>
       </div>
     </div>
   );
 }
 
 // ==========================================
+// ARTIFACTS (PRD 5.2)
+// ==========================================
+function ArtifactIcon({ id, color, size }) {
+  const { d, color: ownColor } = ARTIFACTS[id];
+  const fill = color || ownColor;
+  const line = lineColorFor(fill);
+  return (
+    <svg viewBox="-10 -10 532 532" width={size} height={size} aria-hidden="true">
+      {artifactPieces(d).map((piece, i) => (
+        <path key={i} d={piece} fill={line} stroke={line} strokeWidth={14} strokeLinejoin="round" />
+      ))}
+      <path d={d} fill={fill} />
+    </svg>
+  );
+}
+
+const ArtifactDrawer = memo(function ArtifactDrawer({ scene, onAdd }) {
+  const { t } = useTheme();
+  const [group, setGroup] = useState("scene");
+  const groups = [{ id: "scene", label: "For this scene", artifacts: scene.artifacts }, ...ERAS];
+  const open = groups.find(g => g.id === group);
+
+  return (
+    <div style={{ marginTop: 20, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 4, padding: 16 }}>
+      <div style={{ fontSize: 18, fontWeight: "bold", color: t.text }}>Artifacts</div>
+      <div style={{ fontSize: 14, color: t.textMuted, marginBottom: 12 }}>Tap one to add it to your picture</div>
+      <div role="group" aria-label="Time periods" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+        {groups.map(g => (
+          <button
+            key={g.id}
+            onClick={() => setGroup(g.id)}
+            aria-pressed={group === g.id}
+            style={{
+              minHeight: 44, padding: "6px 14px", borderRadius: 30, fontSize: 13, cursor: "pointer", fontFamily: FONT,
+              border: `1px solid ${group === g.id ? t.primary : t.border}`,
+              background: group === g.id ? t.primary : t.bgCard,
+              color: group === g.id ? t.primaryText : t.textSecondary,
+              fontWeight: group === g.id ? "bold" : "normal",
+            }}
+          >
+            {g.label}
+          </button>
+        ))}
+      </div>
+      {open.years && <div style={{ fontSize: 13, color: t.textMuted, marginBottom: 8 }}>{open.years}</div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))", gap: 8 }}>
+        {open.artifacts.map(id => (
+          <button
+            key={id}
+            onClick={() => onAdd(id)}
+            aria-label={`Add ${ARTIFACTS[id].label}`}
+            style={{
+              minHeight: 96, padding: 8, borderRadius: 4, cursor: "pointer", fontFamily: FONT,
+              border: `1px solid ${t.border}`, background: t.bgAlt, color: t.textSecondary, fontSize: 12,
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 6, touchAction: "manipulation",
+            }}
+          >
+            <ArtifactIcon id={id} size={52} />
+            {ARTIFACTS[id].label}
+          </button>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: t.textMuted, marginTop: 14, overflowWrap: "anywhere" }}>{ARTIFACT_CREDIT}</div>
+    </div>
+  );
+});
+
+// ==========================================
 // DRAWING CANVAS (PRD 5.2)
 // ==========================================
+const COLORS = [
+  ["Dark brown", "#2C1810"], ["Brown", "#5C4033"], ["Light brown", "#8B4513"], ["Dark orange", "#D35400"],
+  ["Orange", "#E67E22"], ["Yellow", "#F39C12"], ["Green", "#27AE60"], ["Light green", "#2ECC71"],
+  ["Blue", "#2980B9"], ["Light blue", "#3498DB"], ["Purple", "#8E44AD"], ["Red", "#C0392B"],
+  ["White", "#ECF0F1"], ["Light gray", "#BDC3C7"], ["Gray", "#7F8C8D"], ["Black", "#1A1A1A"],
+];
+const TOOLS = [
+  { id: "move", label: "Move", icon: "\u270B" },
+  { id: "pencil", label: "Pencil", icon: "\u270F\uFE0F" },
+  { id: "brush", label: "Brush", icon: "\uD83D\uDD8C\uFE0F" },
+  { id: "eraser", label: "Eraser", icon: "\uD83E\uDDFD" },
+];
+// Fonts that come with iPad, iPhone and Mac, so nothing is downloaded. Each ends with a stand-in for other devices.
+const TEXT_FONTS = [
+  ["San Francisco", "-apple-system, system-ui, sans-serif"], ["SF Rounded", "ui-rounded, 'Arial Rounded MT Bold', sans-serif"],
+  ["New York", "ui-serif, 'New York', serif"], ["Helvetica Neue", "'Helvetica Neue', Arial, sans-serif"],
+  ["Avenir Next", "'Avenir Next', sans-serif"], ["Futura", "Futura, sans-serif"], ["Gill Sans", "'Gill Sans', sans-serif"],
+  ["Optima", "Optima, sans-serif"], ["Georgia", "Georgia, serif"], ["Times New Roman", "'Times New Roman', serif"],
+  ["Palatino", "Palatino, serif"], ["Baskerville", "Baskerville, serif"], ["Didot", "Didot, serif"],
+  ["Hoefler Text", "'Hoefler Text', serif"], ["Rockwell", "Rockwell, serif"], ["Copperplate", "Copperplate, serif"],
+  ["American Typewriter", "'American Typewriter', monospace"], ["Courier New", "'Courier New', monospace"],
+  ["Marker Felt", "'Marker Felt', cursive"], ["Chalkboard", "'Chalkboard SE', cursive"], ["Chalkduster", "Chalkduster, fantasy"],
+  ["Noteworthy", "Noteworthy, cursive"], ["Bradley Hand", "'Bradley Hand', cursive"], ["Snell Roundhand", "'Snell Roundhand', cursive"],
+  ["Papyrus", "Papyrus, fantasy"], ["Zapfino", "Zapfino, cursive"],
+];
+const HANDLE = 44;
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
 function DrawingCanvas({ scene, onSubmit }) {
   const { t } = useTheme();
-  const canvasRef = useRef(null);
-  const [tool, setTool] = useState("pencil"); // pencil | brush | eraser
-  const [color, setColor] = useState("#2C1810");
-  const [brushSize, setBrushSize] = useState(3);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [history, setHistory] = useState([]);
-  const [historyIdx, setHistoryIdx] = useState(-1);
-  const [placedStamps, setPlacedStamps] = useState([]);
-  const [showHint, setShowHint] = useState(false);
-  const [stampMode, setStampMode] = useState(null);
   const isMobile = useIsMobile();
+  const canvasRef = useRef(null);
+  const inkRef = useRef(null);
+  const gestureRef = useRef(null);
+  const pointersRef = useRef(new Map());
+  const penRef = useRef({ down: false, last: -Infinity });
+  const [tool, setTool] = useState("pencil"); // move | pencil | brush | eraser
+  const [color, setColor] = useState(COLORS[0][1]);
+  const [brushSize, setBrushSize] = useState(3);
+  const [history, dispatch] = useReducer(historyReducer, emptyHistory);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [selectMany, setSelectMany] = useState(false);
+  const [newTextId, setNewTextId] = useState(null);
+  const [draft, setDraft] = useState(null); // the layers as they look while items are being dragged or resized
+  const [showHint, setShowHint] = useState(false);
+  const [{ width, height, scale }] = useState(() => ({
+    width: isMobile ? window.innerWidth - 36 : 700,
+    height: isMobile ? 350 : 450,
+    scale: Math.min(window.devicePixelRatio || 1, 2),
+  }));
 
-  const COLORS = [
-    "#2C1810", "#5C4033", "#8B4513", "#D35400", "#E67E22", "#F39C12",
-    "#27AE60", "#2ECC71", "#2980B9", "#3498DB", "#8E44AD", "#C0392B",
-    "#ECF0F1", "#BDC3C7", "#7F8C8D", "#1A1A1A",
-  ];
+  const layers = history.steps[history.at];
+  const size = { width, height };
+  const selected = (draft || layers).filter(l => selectedIds.includes(l.id));
+  const ids = selected.map(l => l.id);
+  const only = selected.length === 1 ? selected[0] : null;
+  const box = selected.length > 0 ? groupBox(selected) : null;
+  const change = (fn, merge) => dispatch({ type: "change", change: fn, merge });
 
-  const cW = isMobile ? window.innerWidth - 32 : 700;
-  const cH = isMobile ? 350 : 450;
+  const select = (next) => {
+    setSelectedIds(next);
+    const blank = layers.filter(l => isBlankText(l) && !next.includes(l.id)).map(l => l.id);
+    if (blank.length > 0) change(list => removeItems(list, blank));
+  };
 
-  const saveToHistory = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const data = canvas.toDataURL();
-    setHistory(prev => {
-      const newHist = [...prev];
-      newHist.push(data);
-      if (newHist.length > 20) newHist.shift();
-      return newHist;
-    });
-    setHistoryIdx(prev => Math.min(prev + 1, 19));
+  const paint = (list, inkFor) => {
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    paintPicture(ctx, list, { width, height, paper: t.canvasBg, inkFor: inkFor || inkRef.current.get });
   };
 
   useEffect(() => {
+    if (!inkRef.current) inkRef.current = createInkCache(width, height, scale);
+    inkRef.current.keepOnly(layers);
+    paint(draft || layers);
+  }, [layers, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Safari on iPad can treat Pencil strokes as handwriting or scrolling unless touches are stopped here.
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.width = cW;
-    canvas.height = cH;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#FFF9F0";
-    ctx.fillRect(0, 0, cW, cH);
-    saveToHistory();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const undo = () => {
-    if (historyIdx <= 0) return;
-    const newIdx = historyIdx - 1;
-    setHistoryIdx(newIdx);
-    const img = new Image();
-    img.onload = () => {
-      const ctx = canvasRef.current.getContext("2d");
-      ctx.clearRect(0, 0, cW, cH);
-      ctx.drawImage(img, 0, 0);
+    const stop = (e) => e.preventDefault();
+    canvas.addEventListener("touchstart", stop, { passive: false });
+    canvas.addEventListener("touchmove", stop, { passive: false });
+    return () => {
+      canvas.removeEventListener("touchstart", stop);
+      canvas.removeEventListener("touchmove", stop);
     };
-    img.src = history[newIdx];
+  }, []);
+
+  const pickTool = (id) => { setTool(id); select([]); setSelectMany(false); setDraft(null); };
+
+  const placeArtifact = useCallback((artifact) => {
+    const id = newId();
+    const nudge = () => (Math.random() - 0.5) * 0.3;
+    const spot = { x: nudge(), y: nudge() };
+    dispatch({
+      type: "change",
+      change: (list) => addArtifact(list, {
+        id, artifact, color: ARTIFACTS[artifact].color, size: Math.min(width, height) * 0.36,
+        x: width * (0.5 + spot.x), y: height * (0.5 + spot.y),
+      }),
+    });
+    setTool("move");
+    setSelectedIds([id]);
+    setSelectMany(false);
+    setDraft(null);
+    canvasRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [width, height]);
+
+  const placeText = () => {
+    const id = newId();
+    const text = "Your words";
+    const font = TEXT_FONTS[0][1];
+    change(list => addText(list, {
+      id, text, font, color, size: 40, x: width / 2, y: height * 0.25, ...measureText(text, font),
+    }), `text-${id}`);
+    setTool("move");
+    setSelectedIds([id]);
+    setSelectMany(false);
+    setNewTextId(id);
+    setDraft(null);
   };
 
-  const redo = () => {
-    if (historyIdx >= history.length - 1) return;
-    const newIdx = historyIdx + 1;
-    setHistoryIdx(newIdx);
-    const img = new Image();
-    img.onload = () => {
-      const ctx = canvasRef.current.getContext("2d");
-      ctx.clearRect(0, 0, cW, cH);
-      ctx.drawImage(img, 0, 0);
-    };
-    img.src = history[newIdx];
+  const editText = (edit) => {
+    const { id, text, font } = { ...only, ...edit };
+    change(list => updateItems(list, [id], { text, font, ...measureText(text, font) }), `text-${id}`);
   };
 
-  const getPos = (e) => {
-    const rect = canvasRef.current.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return { x: clientX - rect.left, y: clientY - rect.top };
+  const pickColor = (c) => {
+    setColor(c);
+    if (ids.length > 0) change(list => updateItems(list, ids, { color: c }));
+    else if (tool === "eraser" || tool === "move") setTool("pencil");
   };
 
-  const startDraw = (e) => {
-    e.preventDefault();
-    if (stampMode) {
-      const pos = getPos(e);
-      setPlacedStamps(prev => [...prev, { ...STAMP_CATALOG[stampMode], x: pos.x, y: pos.y, stampId: stampMode }]);
-      setStampMode(null);
+  // ---- Pointer input: Apple Pencil, finger and mouse ----
+  const pointFrom = (e) => {
+    const box = canvasRef.current.getBoundingClientRect();
+    return { x: (e.clientX - box.left) * width / box.width, y: (e.clientY - box.top) * height / box.height };
+  };
+  const strokePoint = (e) => {
+    const base = tool === "eraser" ? 20 : tool === "brush" ? brushSize * 3 : brushSize;
+    return { ...pointFrom(e), w: tool === "eraser" ? base : lineWidth(base, e) };
+  };
+
+  const startStroke = (e) => {
+    const stroke = { color, erase: tool === "eraser", points: [strokePoint(e)] };
+    const g = { type: "stroke", pointer: e.pointerId, stroke, touch: e.pointerType === "touch" };
+    if (stroke.erase) {
+      g.copies = new Map(layers.filter(l => l.type === "ink").map(l => {
+        const copy = newSurface(width, height, scale);
+        copy.getContext("2d")?.drawImage(inkRef.current.get(l), 0, 0, width, height);
+        return [l.id, copy];
+      }));
+    }
+    gestureRef.current = g;
+    paintLive(g, 0);
+  };
+
+  const paintLive = ({ stroke, copies }, from) => {
+    const targets = copies ? [...copies.values()] : [canvasRef.current];
+    targets.forEach(canvas => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      setUpStroke(ctx, stroke);
+      if (from === 0) paintDot(ctx, stroke.points[0]);
+      for (let i = Math.max(1, from); i < stroke.points.length; i++) paintSegment(ctx, stroke.points, i);
+      ctx.restore();
+    });
+    if (copies) paint(layers, l => copies.get(l.id));
+  };
+
+  const startMove = (e) => {
+    const p = pointFrom(e);
+    const pointers = pointersRef.current;
+    if (pointers.size === 2 && box) {
+      const [a, b] = [...pointers.values()];
+      gestureRef.current = { type: "pinch", ids, distance: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+      setDraft(null);
       return;
     }
-    setIsDrawing(true);
-    const ctx = canvasRef.current.getContext("2d");
-    const pos = getPos(e);
-    ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y);
+    if (pointers.size > 1) return;
+    if (box && Math.hypot(p.x - box.right, p.y - box.bottom) <= HANDLE / 2) {
+      gestureRef.current = { type: "resize", ids, center: box, distance: Math.hypot(p.x - box.x, p.y - box.y) || 1 };
+      return;
+    }
+    const adding = e.shiftKey || selectMany;
+    const grabbed = itemAt(selected, p.x, p.y);
+    const hit = grabbed || itemAt(layers, p.x, p.y);
+    if (!hit) {
+      if (!adding) select([]);
+      gestureRef.current = null;
+      return;
+    }
+    const moving = grabbed ? ids : adding ? [...ids, hit.id] : [hit.id];
+    if (!grabbed) select(moving);
+    gestureRef.current = { type: "drag", ids: moving, from: p, adding, fresh: !grabbed };
   };
 
-  const draw = (e) => {
+  // A tap without a drag: pick just the top item, or with Shift or Select Many, add it or take it away.
+  const finishTap = (g) => {
+    const top = itemAt(layers, g.from.x, g.from.y);
+    if (g.fresh || !top) return;
+    if (!g.adding) select([top.id]);
+    else select(g.ids.includes(top.id) ? g.ids.filter(id => id !== top.id) : [...g.ids, top.id]);
+  };
+
+  const handleDown = (e) => {
+    if (e.button > 0 || isPalm(e, penRef.current)) return;
     e.preventDefault();
-    if (!isDrawing) return;
-    const ctx = canvasRef.current.getContext("2d");
-    const pos = getPos(e);
-    ctx.lineWidth = tool === "brush" ? brushSize * 3 : tool === "eraser" ? 20 : brushSize;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = tool === "eraser" ? "#FFF9F0" : color;
-    ctx.lineTo(pos.x, pos.y);
-    ctx.stroke();
+    if (e.pointerType === "pen") {
+      penRef.current = { down: true, last: e.timeStamp };
+      // The hand often lands just before the Pencil does, so drop any mark it started.
+      if (gestureRef.current?.touch) { gestureRef.current = null; paint(layers); }
+      pointersRef.current.clear();
+    }
+    canvasRef.current.setPointerCapture?.(e.pointerId);
+    pointersRef.current.set(e.pointerId, pointFrom(e));
+    if (tool === "move") startMove(e);
+    else if (!gestureRef.current) startStroke(e);
   };
 
-  const endDraw = () => {
-    if (isDrawing) { setIsDrawing(false); saveToHistory(); }
+  const handleMove = (e) => {
+    if (e.pointerType === "pen") penRef.current.last = e.timeStamp;
+    if (!pointersRef.current.has(e.pointerId)) return;
+    const p = pointFrom(e);
+    pointersRef.current.set(e.pointerId, p);
+    const g = gestureRef.current;
+    if (!g) return;
+    if (g.type === "stroke") {
+      if (g.pointer !== e.pointerId) return;
+      const from = g.stroke.points.length;
+      const all = e.nativeEvent.getCoalescedEvents?.() || [];
+      (all.length ? all : [e.nativeEvent]).forEach(ev => {
+        const next = strokePoint(ev);
+        const last = g.stroke.points[g.stroke.points.length - 1];
+        if (Math.hypot(next.x - last.x, next.y - last.y) >= 0.5) g.stroke.points.push(next);
+      });
+      if (g.stroke.points.length > from) paintLive(g, from);
+      return;
+    }
+    if (g.type === "drag") {
+      if (!g.moved && Math.hypot(p.x - g.from.x, p.y - g.from.y) < 4) return;
+      g.moved = shiftItems(layers, g.ids, p.x - g.from.x, p.y - g.from.y, size);
+    } else {
+      const [a, b] = [...pointersRef.current.values()];
+      if (g.type === "pinch" && !b) return;
+      const distance = g.type === "pinch" ? Math.hypot(a.x - b.x, a.y - b.y) : Math.hypot(p.x - g.center.x, p.y - g.center.y);
+      g.moved = scaleItems(layers, g.ids, distance / g.distance, size);
+    }
+    setDraft(g.moved);
+  };
+
+  const handleUp = (e) => {
+    if (e.pointerType === "pen") penRef.current = { down: false, last: e.timeStamp };
+    if (!pointersRef.current.delete(e.pointerId)) return;
+    const g = gestureRef.current;
+    if (!g || (g.type === "stroke" && g.pointer !== e.pointerId)) return;
+    gestureRef.current = null;
+    if (g.type === "stroke") {
+      const id = newId();
+      if (e.type === "pointercancel") paint(layers);
+      else change(list => g.stroke.erase ? addEraserStroke(list, g.stroke) : addStroke(list, g.stroke, id));
+      return;
+    }
+    if (g.moved) change(() => g.moved);
+    else if (g.type === "drag") finishTap(g);
+    setDraft(null);
   };
 
   const handleSubmit = () => {
-    const canvas = canvasRef.current;
-    const dataURL = canvas.toDataURL("image/png");
-    onSubmit({ image: dataURL, stamps: placedStamps, sceneId: scene.id });
+    const canvas = newSurface(width, height, 1);
+    const ctx = canvas.getContext("2d");
+    if (ctx) paintPicture(ctx, layers, { width, height, paper: t.canvasBg, inkFor: inkRef.current.get });
+    const labels = layers.filter(l => l.type === "artifact").map(l => ARTIFACTS[l.artifact].label);
+    onSubmit({ image: canvas.toDataURL("image/png"), artifacts: [...new Set(labels)], sceneId: scene.id });
   };
 
-  const toolBtn = (id) => ({
-    padding: "8px 12px", borderRadius: 8, cursor: "pointer", fontSize: 13,
-    fontFamily: "'Georgia', serif", border: `1px solid ${tool === id ? t.primary : t.border}`,
-    background: tool === id ? t.primaryLight || "#E67E22" : t.bgCard,
-    color: tool === id ? "#FFF" : t.text, fontWeight: tool === id ? "bold" : "normal",
+  const toolBtn = (on, off) => ({
+    padding: "8px 12px", minHeight: 48, borderRadius: 4, cursor: off ? "default" : "pointer", fontSize: 14,
+    fontFamily: FONT, border: `1px solid ${on ? t.primary : t.border}`, touchAction: "manipulation",
+    background: on ? t.primary : t.bgCard, color: on ? t.primaryText : t.text,
+    fontWeight: on ? "bold" : "normal", opacity: off ? 0.45 : 1,
+    display: "flex", alignItems: "center", gap: 6,
   });
-
-  const sceneStamps = scene.stamps.map(id => ({ id, ...STAMP_CATALOG[id] })).filter(s => s.icon);
+  const actionButton = (label, icon, onClick, off, name) => (
+    <button key={label} onClick={onClick} disabled={off} aria-label={name} style={toolBtn(false, off)}>
+      <span aria-hidden="true">{icon}</span>{label}
+    </button>
+  );
+  const selectedLabel = only ? (only.type === "text" ? "Text" : ARTIFACTS[only.artifact].label) : `${selected.length} things`;
+  const unchanged = (fn) => ids.length === 0 || fn(layers, ids) === layers;
+  const bigger = (list, which) => scaleItems(list, which, 1.25, size);
+  const smaller = (list, which) => scaleItems(list, which, 0.8, size);
+  const forward = (list, which) => layerItems(list, which, "front");
+  const backward = (list, which) => layerItems(list, which, "back");
+  const place = (b) => ({
+    left: `${b.left / width * 100}%`, top: `${b.top / height * 100}%`,
+    width: `${(b.right - b.left) / width * 100}%`, height: `${(b.bottom - b.top) / height * 100}%`,
+  });
 
   return (
     <div>
       {/* Scene setter */}
       <div style={{
-        background: `linear-gradient(135deg, ${scene.color}15, ${scene.color}08)`,
-        border: `1px solid ${scene.color}30`, borderRadius: 12, padding: 16, marginBottom: 16,
+        background: t.bgCard, border: `1px solid ${t.border}`,
+        borderLeft: `6px solid ${scene.color}`, borderRadius: 4, padding: 16, marginBottom: 16,
       }}>
-        <div style={{ fontSize: 13, color: scene.color, fontWeight: "bold", marginBottom: 4 }}>
+        <div style={{ fontSize: 18, color: t.text, fontWeight: "bold", marginBottom: 4 }}>
           {scene.title} &mdash; {scene.period}
         </div>
-        <div style={{ fontSize: 14, color: t.text, fontStyle: "italic", lineHeight: 1.5 }}>
+        <div style={{ fontSize: 14, color: t.textSecondary, lineHeight: 1.5 }}>
           {scene.setter}
         </div>
-        <div style={{ fontSize: 13, color: t.primary, marginTop: 8, fontWeight: "bold" }}>
+        <div style={{ fontSize: 14, color: t.accent, marginTop: 8, fontWeight: "bold" }}>
           &ldquo;{scene.prompt}&rdquo;
         </div>
       </div>
 
       {/* Toolbar */}
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
-        <button style={toolBtn("pencil")} onClick={() => { setTool("pencil"); setStampMode(null); }}>Pencil</button>
-        <button style={toolBtn("brush")} onClick={() => { setTool("brush"); setStampMode(null); }}>Brush</button>
-        <button style={toolBtn("eraser")} onClick={() => { setTool("eraser"); setStampMode(null); }}>Eraser</button>
-        <div style={{ width: 1, height: 28, background: t.border, margin: "0 4px" }} />
-        <button onClick={undo} style={{ ...toolBtn("_undo"), border: `1px solid ${t.border}`, background: t.bgCard, color: t.text }} disabled={historyIdx <= 0}>Undo</button>
-        <button onClick={redo} style={{ ...toolBtn("_redo"), border: `1px solid ${t.border}`, background: t.bgCard, color: t.text }} disabled={historyIdx >= history.length - 1}>Redo</button>
-        <div style={{ width: 1, height: 28, background: t.border, margin: "0 4px" }} />
-        <label style={{ fontSize: 12, color: t.textMuted, display: "flex", alignItems: "center", gap: 4 }}>
-          Size:
-          <input type="range" min={1} max={10} value={brushSize} onChange={e => setBrushSize(Number(e.target.value))} style={{ width: 60 }} />
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+        {TOOLS.map(({ id, label, icon }) => (
+          <button key={id} style={toolBtn(tool === id)} aria-pressed={tool === id} onClick={() => pickTool(id)}>
+            <span aria-hidden="true">{icon}</span>{label}
+          </button>
+        ))}
+        {actionButton("Text", "\uD83D\uDD24", placeText, false, "Add text")}
+        {actionButton("Undo", "\u21A9\uFE0F", () => dispatch({ type: "undo" }), history.at === 0)}
+        {actionButton("Redo", "\u21AA\uFE0F", () => dispatch({ type: "redo" }), history.at === history.steps.length - 1)}
+        <label style={{ fontSize: 14, color: t.textSecondary, display: "flex", alignItems: "center", gap: 8, minHeight: 48 }}>
+          Line size
+          <input type="range" min={1} max={10} value={brushSize} onChange={e => setBrushSize(Number(e.target.value))} style={{ width: 110, height: 44 }} />
         </label>
       </div>
 
       {/* Color palette */}
-      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 10 }}>
-        {COLORS.map(c => (
-          <div
-            key={c}
-            onClick={() => { setColor(c); if (tool === "eraser") setTool("pencil"); setStampMode(null); }}
-            style={{
-              width: 24, height: 24, borderRadius: 6, background: c, cursor: "pointer",
-              border: color === c ? "3px solid #D35400" : "2px solid #E8D8C4",
-              boxSizing: "border-box",
-            }}
-          />
-        ))}
+      <div role="group" aria-label={box ? `Color for ${selectedLabel}` : "Drawing color"} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        {COLORS.map(([name, c]) => {
+          const on = box ? selected.every(l => l.color === c) : color === c;
+          return (
+            <button
+              key={c}
+              onClick={() => pickColor(c)}
+              aria-label={name}
+              aria-pressed={on}
+              style={{
+                width: 44, height: 44, borderRadius: "50%", background: c, cursor: "pointer", padding: 0,
+                border: on ? `4px solid ${t.bgCard}` : `1px solid ${t.textFaint}`,
+                boxShadow: on ? `0 0 0 3px ${t.primary}` : "none", touchAction: "manipulation",
+              }}
+            />
+          );
+        })}
       </div>
 
       {/* Canvas */}
-      <div style={{ position: "relative", display: "inline-block", borderRadius: 8, overflow: "hidden", border: `2px solid ${t.border}` }}>
+      <div style={{
+        position: "relative", display: "inline-block", verticalAlign: "top", maxWidth: "100%", borderRadius: 4, overflow: "hidden",
+        border: `2px solid ${t.border}`, userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none",
+      }}>
         <canvas
           ref={canvasRef}
-          style={{ display: "block", cursor: stampMode ? "crosshair" : (tool === "eraser" ? "cell" : "crosshair"), touchAction: "none" }}
-          onMouseDown={startDraw} onMouseMove={draw} onMouseUp={endDraw} onMouseLeave={endDraw}
-          onTouchStart={startDraw} onTouchMove={draw} onTouchEnd={endDraw}
+          width={Math.round(width * scale)}
+          height={Math.round(height * scale)}
+          role="img"
+          aria-label="Your drawing"
+          style={{ display: "block", width, maxWidth: "100%", aspectRatio: `${width} / ${height}`, cursor: tool === "move" ? "grab" : "crosshair", touchAction: "none" }}
+          onPointerDown={handleDown} onPointerMove={handleMove}
+          onPointerUp={handleUp} onPointerCancel={handleUp}
+          onContextMenu={e => e.preventDefault()}
         />
-        {/* Placed stamps overlay */}
-        {placedStamps.map((st, i) => (
-          <div key={i} style={{ position: "absolute", left: st.x - 16, top: st.y - 16, fontSize: 28, pointerEvents: "none", userSelect: "none" }}>
-            {st.icon}
-          </div>
+        {selected.length > 1 && selected.map(l => (
+          <div key={l.id} style={{ ...place(boxOf(l)), position: "absolute", pointerEvents: "none", border: `2px solid ${t.primary}`, borderRadius: 4, boxSizing: "border-box" }} />
         ))}
-        {stampMode && (
-          <div style={{
-            position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)",
-            background: "rgba(211,84,0,0.9)", color: "#FFF", padding: "4px 14px", borderRadius: 20,
-            fontSize: 12, fontFamily: "'Georgia', serif",
-          }}>
-            Click canvas to place {STAMP_CATALOG[stampMode]?.label} stamp
+        {box && (
+          <div style={{ ...place(box), position: "absolute", pointerEvents: "none", border: `3px dashed ${t.primary}`, borderRadius: 4, boxSizing: "border-box" }}>
+            <div style={{
+              position: "absolute", right: -16, bottom: -16, width: 32, height: 32, borderRadius: "50%",
+              background: t.primary, color: t.primaryText, border: `2px solid ${t.primaryText}`, boxSizing: "border-box",
+              display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, fontWeight: "bold",
+            }}>{"\u2921"}</div>
           </div>
         )}
       </div>
 
-      {/* Stamp library */}
-      <div style={{ marginTop: 12 }}>
-        <div style={{ fontSize: 13, fontWeight: "bold", color: t.text, marginBottom: 8 }}>
-          Stamp Library &mdash; click a stamp, then click the canvas to place it
+      {/* Selected items */}
+      <div style={{ minHeight: 80, marginTop: 10 }}>
+        <div aria-live="polite" style={{ fontSize: 14, color: t.textSecondary, marginBottom: 8 }}>
+          {selectMany ? <Fragment><strong>{selected.length} selected</strong>: tap each thing you want, then move, resize or paint them together</Fragment>
+            : box ? <Fragment><strong>{selectedLabel}</strong>: drag to move, or tap a color to paint</Fragment>
+              : tool === "move" ? "Tap something in your picture to move or change it" : "Draw with your finger, a mouse or Apple Pencil"}
         </div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {sceneStamps.map(st => (
-            <button
-              key={st.id}
-              onClick={() => setStampMode(stampMode === st.id ? null : st.id)}
-              style={{
-                padding: "6px 10px", borderRadius: 8, cursor: "pointer",
-                border: `1px solid ${stampMode === st.id ? t.primary : t.border}`,
-                background: stampMode === st.id ? t.goldBg || "#FFF5EB" : t.bgCard,
-                fontSize: 13, fontFamily: "'Georgia', serif",
-                display: "flex", alignItems: "center", gap: 4,
-              }}
-            >
-              <span style={{ fontSize: 18 }}>{st.icon}</span>
-              <span style={{ fontSize: 11, color: t.textSecondary }}>{st.label}</span>
+        {tool === "move" && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button onClick={() => setSelectMany(!selectMany)} aria-pressed={selectMany} style={toolBtn(selectMany)}>
+              <span aria-hidden="true">{"\u2611\uFE0F"}</span>Select Many
             </button>
-          ))}
-        </div>
+            {box && <Fragment>
+              {actionButton("Smaller", "\u2796", () => change(list => smaller(list, ids)), unchanged(smaller), `Make ${selectedLabel} smaller`)}
+              {actionButton("Bigger", "\u2795", () => change(list => bigger(list, ids)), unchanged(bigger), `Make ${selectedLabel} bigger`)}
+              {actionButton("In front", "\u2B06\uFE0F", () => change(list => forward(list, ids)), unchanged(forward), `Move ${selectedLabel} in front`)}
+              {actionButton("Behind", "\u2B07\uFE0F", () => change(list => backward(list, ids)), unchanged(backward), `Move ${selectedLabel} behind`)}
+              {actionButton("Remove", "\uD83D\uDDD1\uFE0F", () => change(list => removeItems(list, ids)), false, `Remove ${selectedLabel}`)}
+            </Fragment>}
+          </div>
+        )}
+        {only?.type === "text" && !selectMany && (
+          <div style={{ marginTop: 12, padding: 14, background: t.bgCard, border: `1px solid ${t.border}`, borderRadius: 4 }}>
+            <label htmlFor="picture-text" style={{ display: "block", fontSize: 14, fontWeight: "bold", color: t.text, marginBottom: 6 }}>Your words</label>
+            <textarea
+              key={only.id}
+              id="picture-text"
+              rows={2}
+              maxLength={200}
+              value={only.text}
+              autoFocus={only.id === newTextId}
+              onFocus={e => { if (only.id === newTextId) { e.target.select(); setNewTextId(null); } }}
+              onChange={e => editText({ text: e.target.value })}
+              style={{
+                width: "100%", padding: "10px 14px", border: `1px solid ${t.textMuted}`, borderRadius: 4, boxSizing: "border-box",
+                fontSize: 18, fontFamily: only.font, background: t.bgInput, color: t.text, resize: "vertical",
+              }}
+            />
+            <div style={{ fontSize: 14, fontWeight: "bold", color: t.text, margin: "10px 0 6px" }}>Font</div>
+            <div role="group" aria-label="Font" style={{ display: "flex", gap: 8, flexWrap: "wrap", maxHeight: 210, overflowY: "auto" }}>
+              {TEXT_FONTS.map(([name, font]) => (
+                <button
+                  key={name}
+                  onClick={() => editText({ font })}
+                  aria-pressed={only.font === font}
+                  style={{ ...toolBtn(only.font === font), fontFamily: font, fontSize: 16, fontWeight: "normal" }}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Hint toggle */}
-      <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
+      <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
         <button
           onClick={() => setShowHint(!showHint)}
           style={{
-            padding: "8px 16px", borderRadius: 8, cursor: "pointer",
+            padding: "8px 16px", minHeight: 44, borderRadius: 30, cursor: "pointer",
             border: `1px solid ${t.accent}`, background: showHint ? t.accentBg : "transparent",
-            color: t.accent, fontSize: 13, fontFamily: "'Georgia', serif",
+            color: t.accent, fontSize: 13, fontFamily: FONT,
           }}
         >
           {showHint ? "Hide Hint" : "Show Hint"}
@@ -734,9 +967,9 @@ function DrawingCanvas({ scene, onSubmit }) {
         <button
           onClick={handleSubmit}
           style={{
-            padding: "10px 24px", borderRadius: 10, cursor: "pointer", border: "none",
-            background: "linear-gradient(135deg, #D35400, #E67E22)", color: "#FFF",
-            fontSize: 15, fontFamily: "'Georgia', serif", fontWeight: "bold", letterSpacing: 0.5,
+            padding: "10px 24px", minHeight: 60, borderRadius: 30, cursor: "pointer", border: "none",
+            background: t.cta, color: t.ctaText,
+            fontSize: 16, fontFamily: FONT, fontWeight: "bold",
           }}
         >
           Show My Scene to the Historian
@@ -746,7 +979,7 @@ function DrawingCanvas({ scene, onSubmit }) {
       {showHint && (
         <div style={{
           marginTop: 12, padding: 16, background: t.accentBg, border: `1px solid ${t.accent}30`,
-          borderRadius: 10, fontSize: 13, color: t.textSecondary, lineHeight: 1.6,
+          borderRadius: 4, fontSize: 14, color: t.textSecondary, lineHeight: 1.6,
         }}>
           <strong>Historical hints for your drawing:</strong>
           <ul style={{ margin: "8px 0 0 16px", padding: 0 }}>
@@ -754,6 +987,8 @@ function DrawingCanvas({ scene, onSubmit }) {
           </ul>
         </div>
       )}
+
+      <ArtifactDrawer scene={scene} onAdd={placeArtifact} />
     </div>
   );
 }
@@ -767,11 +1002,11 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
   const [followUpResponse, setFollowUpResponse] = useState("");
   const [askedFollowUp, setAskedFollowUp] = useState(false);
 
-  const stampNames = drawingData.stamps.map(s => s.label);
+  const artifactNames = drawingData.artifacts;
 
   const generateResponse = useMemo(() => {
     const observations = [
-      `I can see you've placed some interesting elements in your scene! ${stampNames.length > 0 ? `I notice you included ${stampNames.slice(0, 3).join(", ")} \u2014 nice choices for ${scene.title}.` : "Your freehand drawing shows real creativity!"}`,
+      `I can see you've placed some interesting elements in your scene! ${artifactNames.length > 0 ? `I notice you included ${artifactNames.slice(0, 3).join(", ")} \u2014 nice choices for ${scene.title}.` : "Your freehand drawing shows real creativity!"}`,
     ];
     const facts = {
       "boston-tea-party": "Here's something cool: the colonists dumped 342 chests of tea that night \u2014 worth about $1.7 million in today's money! And they actually swept the ships' decks clean afterward, replacing a broken padlock. They only wanted to destroy the tea, nothing else.",
@@ -802,7 +1037,7 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
       fact: facts[scene.id] || "Every historical moment has layers of fascinating details waiting to be discovered!",
       hint: missingHints[scene.id] || "What else might you add to bring this moment in history to life?",
     };
-  }, [scene, stampNames]);
+  }, [scene, artifactNames]);
 
   const handleFollowUp = () => {
     if (!followUp.trim() || askedFollowUp) return;
@@ -812,21 +1047,20 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
 
   return (
     <div style={{
-      background: `linear-gradient(135deg, ${t.goldBg || "rgba(212,160,23,0.08)"}, ${t.bgCard})`,
-      border: `1px solid ${t.gold || "#D4A017"}30`,
-      borderRadius: 16, padding: 20, marginTop: 20,
+      background: t.bgCard, border: `1px solid ${t.border}`,
+      borderTop: `6px solid ${t.primary}`, borderRadius: 4, padding: 20, marginTop: 20,
     }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
         <div style={{
           width: 48, height: 48, borderRadius: "50%",
-          background: "linear-gradient(135deg, #D4A017, #F39C12)", display: "flex",
+          background: t.primaryLight, display: "flex",
           alignItems: "center", justifyContent: "center", fontSize: 24,
         }}>
           {"\uD83C\uDF93"}
         </div>
         <div>
           <div style={{ fontSize: 18, fontWeight: "bold", color: t.text }}>The Historian</div>
-          <div style={{ fontSize: 12, color: t.textMuted, fontStyle: "italic" }}>Your AI companion</div>
+          <div style={{ fontSize: 13, color: t.textMuted }}>Your AI companion</div>
         </div>
       </div>
 
@@ -836,7 +1070,7 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
       <div style={{ fontSize: 14, color: t.text, lineHeight: 1.7, marginBottom: 12 }}>
         {generateResponse.fact}
       </div>
-      <div style={{ fontSize: 14, color: t.accent, lineHeight: 1.7, fontStyle: "italic" }}>
+      <div style={{ fontSize: 14, color: t.textSecondary, lineHeight: 1.7, background: t.accentBg, borderLeft: `4px solid ${t.primary}`, padding: "10px 14px" }}>
         {generateResponse.hint}
       </div>
 
@@ -849,19 +1083,18 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
             placeholder="Ask the Historian a question..."
             onKeyDown={e => e.key === "Enter" && handleFollowUp()}
             style={{
-              flex: 1, padding: "10px 14px", border: `1px solid ${t.border}`, borderRadius: 10,
-              fontSize: 14, fontFamily: "'Georgia', serif", background: t.bgCard, color: t.text,
-              outline: "none",
+              flex: 1, padding: "10px 14px", border: `1px solid ${t.textMuted}`, borderRadius: 4,
+              fontSize: 14, fontFamily: FONT, background: t.bgCard, color: t.text,
             }}
           />
           <button onClick={handleFollowUp} style={{
-            padding: "10px 16px", background: t.gold || "#D4A017", color: "#FFF", border: "none",
-            borderRadius: 10, fontSize: 13, fontFamily: "'Georgia', serif", cursor: "pointer", fontWeight: "bold",
+            padding: "10px 20px", minHeight: 44, background: t.primary, color: t.primaryText, border: "none",
+            borderRadius: 4, fontSize: 13, fontFamily: FONT, cursor: "pointer", fontWeight: "bold",
           }}>Ask</button>
         </div>
       )}
       {followUpResponse && (
-        <div style={{ marginTop: 12, padding: 14, background: t.bgCard, borderRadius: 10, border: `1px solid ${t.border}`, fontSize: 14, color: t.text, lineHeight: 1.6 }}>
+        <div style={{ marginTop: 12, padding: 14, background: t.bgAlt, borderRadius: 4, border: `1px solid ${t.border}`, fontSize: 14, color: t.text, lineHeight: 1.6 }}>
           {followUpResponse}
         </div>
       )}
@@ -870,9 +1103,9 @@ function HistorianCompanion({ scene, drawingData, onContinue }) {
         <button
           onClick={onContinue}
           style={{
-            padding: "10px 20px", background: "linear-gradient(135deg, #D35400, #E67E22)",
-            color: "#FFF", border: "none", borderRadius: 10, fontSize: 14,
-            fontFamily: "'Georgia', serif", cursor: "pointer", fontWeight: "bold",
+            padding: "10px 24px", minHeight: 60, background: t.cta,
+            color: t.ctaText, border: "none", borderRadius: 30, fontSize: 16,
+            fontFamily: FONT, cursor: "pointer", fontWeight: "bold",
           }}
         >
           Save to My Museum &rarr;
@@ -890,7 +1123,9 @@ function SceneLibrary({ onSelectScene, completedScenes }) {
   const isMobile = useIsMobile();
   const [filter, setFilter] = useState("all");
 
-  const filtered = filter === "all" ? SCENES : SCENES.filter(s => s.gradeBand === filter);
+  const groups = SCENES_BY_ERA
+    .map(era => ({ ...era, scenes: filter === "all" ? era.scenes : era.scenes.filter(s => s.gradeBand === filter) }))
+    .filter(era => era.scenes.length > 0);
 
   return (
     <div>
@@ -905,11 +1140,12 @@ function SceneLibrary({ onSelectScene, completedScenes }) {
             key={f}
             onClick={() => setFilter(f)}
             style={{
-              padding: "6px 16px", borderRadius: 20, fontSize: 13, cursor: "pointer",
-              fontFamily: "'Georgia', serif", textTransform: f === "all" ? "capitalize" : "none",
+              padding: "6px 18px", minHeight: 44, borderRadius: 30, fontSize: 13, cursor: "pointer",
+              fontFamily: FONT, textTransform: f === "all" ? "capitalize" : "none",
               border: `1px solid ${filter === f ? t.primary : t.border}`,
-              background: filter === f ? `${t.primary}15` : "transparent",
-              color: filter === f ? t.primary : t.textMuted,
+              background: filter === f ? t.primary : t.bgCard,
+              color: filter === f ? t.primaryText : t.textSecondary,
+              fontWeight: filter === f ? "bold" : "normal",
             }}
           >
             {f === "all" ? "All Scenes" : `Grade ${f}`}
@@ -917,56 +1153,66 @@ function SceneLibrary({ onSelectScene, completedScenes }) {
         ))}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
-        {filtered.map(scene => {
-          const completed = completedScenes.includes(scene.id);
-          return (
-            <div
-              key={scene.id}
-              onClick={() => onSelectScene(scene)}
-              style={{
-                background: t.bgCard, borderRadius: 14, overflow: "hidden", cursor: "pointer",
-                border: `1px solid ${t.border}`, boxShadow: t.shadow, transition: "transform 0.15s, box-shadow 0.15s",
-                position: "relative",
-              }}
-              onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.boxShadow = t.shadowLg; }}
-              onMouseLeave={e => { e.currentTarget.style.transform = "none"; e.currentTarget.style.boxShadow = t.shadow; }}
-            >
-              {/* Color banner */}
-              <div style={{ height: 8, background: `linear-gradient(90deg, ${scene.color}, ${scene.color}99)` }} />
+      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(300px, 1fr))", gap: "28px 16px" }}>
+      {groups.map(era => (
+        <section key={era.id} aria-labelledby={`era-${era.id}`} style={{ gridColumn: !isMobile && era.scenes.length > 1 ? "span 2" : "auto" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", borderBottom: `3px solid ${t.primary}`, paddingBottom: 6, marginBottom: 14 }}>
+            <h2 id={`era-${era.id}`} style={{ fontSize: 20, color: t.text }}>{era.label}</h2>
+            <span style={{ fontSize: 14, color: t.textMuted }}>{era.years}</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : `repeat(${era.scenes.length}, 1fr)`, gap: 16 }}>
+            {era.scenes.map(scene => {
+              const completed = completedScenes.includes(scene.id);
+              return (
+                <div
+                  key={scene.id}
+                  onClick={() => onSelectScene(scene)}
+                  style={{
+                    background: t.bgCard, borderRadius: 4, overflow: "hidden", cursor: "pointer",
+                    border: `1px solid ${t.border}`, boxShadow: t.shadow, transition: "transform 0.15s, box-shadow 0.15s",
+                    position: "relative",
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.boxShadow = t.shadowLg; }}
+                  onMouseLeave={e => { e.currentTarget.style.transform = "none"; e.currentTarget.style.boxShadow = t.shadow; }}
+                >
+                  {/* Color banner */}
+                  <div style={{ height: 8, background: scene.color }} />
 
-              {completed && (
-                <div style={{
-                  position: "absolute", top: 16, right: 12, background: t.successBg, color: t.successText || t.success,
-                  padding: "3px 10px", borderRadius: 12, fontSize: 11, fontWeight: "bold",
-                }}>
-                  Completed
-                </div>
-              )}
+                  {completed && (
+                    <div style={{
+                      position: "absolute", top: 16, right: 12, background: t.successBg, color: t.successText || t.success,
+                      padding: "3px 10px", borderRadius: 4, fontSize: 11, fontWeight: "bold",
+                    }}>
+                      Completed
+                    </div>
+                  )}
 
-              <div style={{ padding: 18 }}>
-                <div style={{ fontSize: 17, fontWeight: "bold", color: t.text, marginBottom: 4 }}>{scene.title}</div>
-                <div style={{ fontSize: 12, color: scene.color, marginBottom: 8 }}>
-                  {scene.period} &middot; {scene.location}
+                  <div style={{ padding: 18 }}>
+                    <div style={{ fontSize: 18, fontWeight: "bold", color: t.accent, marginBottom: 4 }}>{scene.title}</div>
+                    <div style={{ fontSize: 13, color: t.textMuted, marginBottom: 8 }}>
+                      {scene.period} &middot; {scene.location}
+                    </div>
+                    <div style={{ fontSize: 13, color: t.textSecondary, lineHeight: 1.5, marginBottom: 12 }}>
+                      {scene.setter.slice(0, 120)}...
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{
+                        fontSize: 11, padding: "3px 10px", borderRadius: 4,
+                        background: t.accentBg, color: t.accent, fontWeight: "600",
+                      }}>
+                        Grade {scene.gradeBand}
+                      </span>
+                      <span style={{ fontSize: 11, color: t.textFaint }}>
+                        {scene.artifacts.length} artifacts
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div style={{ fontSize: 13, color: t.textSecondary, lineHeight: 1.5, marginBottom: 12 }}>
-                  {scene.setter.slice(0, 120)}...
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{
-                    fontSize: 11, padding: "3px 10px", borderRadius: 10,
-                    background: t.accentBg, color: t.accent, fontWeight: "600",
-                  }}>
-                    Grade {scene.gradeBand}
-                  </span>
-                  <span style={{ fontSize: 11, color: t.textFaint }}>
-                    {scene.stamps.length} stamps available
-                  </span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
+              );
+            })}
+          </div>
+        </section>
+      ))}
       </div>
     </div>
   );
@@ -987,7 +1233,7 @@ function HistoryMuseum({ museum, onEditCaption }) {
         <div style={{ fontSize: 24, fontWeight: "bold", color: t.text, marginBottom: 20 }}>My History Museum</div>
         <div style={{
           textAlign: "center", padding: 60, color: t.textFaint, fontStyle: "italic",
-          background: t.bgCard, borderRadius: 14, border: `1px solid ${t.border}`,
+          background: t.bgCard, borderRadius: 4, border: `1px solid ${t.border}`,
         }}>
           Your museum is empty! Complete scenes to add drawings here.
         </div>
@@ -1002,10 +1248,9 @@ function HistoryMuseum({ museum, onEditCaption }) {
 
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
         {museum.map(entry => {
-          const scene = SCENES.find(s => s.id === entry.sceneId);
           return (
             <div key={entry.id} style={{
-              background: t.bgCard, borderRadius: 14, overflow: "hidden",
+              background: t.bgCard, borderRadius: 4, overflow: "hidden",
               border: `1px solid ${t.border}`, boxShadow: t.shadow,
             }}>
               <div style={{
@@ -1017,7 +1262,7 @@ function HistoryMuseum({ museum, onEditCaption }) {
                 ) : (
                   <span style={{ color: t.textFaint, fontStyle: "italic" }}>Drawing</span>
                 )}
-                {/* Stamp overlay */}
+                {/* Emoji stamps on drawings saved by older versions */}
                 {entry.stamps && entry.stamps.map((st, i) => (
                   <span key={i} style={{ position: "absolute", left: `${20 + (i * 12) % 80}%`, top: `${20 + (i * 17) % 60}%`, fontSize: 22 }}>
                     {st.icon}
@@ -1026,7 +1271,7 @@ function HistoryMuseum({ museum, onEditCaption }) {
               </div>
               <div style={{ padding: 16 }}>
                 <div style={{ fontSize: 16, fontWeight: "bold", color: t.text }}>{entry.sceneName}</div>
-                <div style={{ fontSize: 12, color: scene ? scene.color : t.textMuted, marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: t.textMuted, marginBottom: 8 }}>
                   {entry.period} &middot; {new Date(entry.date).toLocaleDateString()}
                 </div>
 
@@ -1038,15 +1283,15 @@ function HistoryMuseum({ museum, onEditCaption }) {
                       autoFocus
                       style={{
                         flex: 1, padding: "6px 10px", border: `1px solid ${t.border}`,
-                        borderRadius: 8, fontSize: 13, fontFamily: "'Georgia', serif",
-                        background: t.bgInput, color: t.text, outline: "none",
+                        borderRadius: 4, fontSize: 13, fontFamily: FONT,
+                        background: t.bgInput, color: t.text,
                       }}
                     />
                     <button
                       onClick={() => { onEditCaption(entry.id, captionText); setEditingId(null); }}
                       style={{
-                        padding: "6px 12px", background: t.primary, color: "#FFF", border: "none",
-                        borderRadius: 8, fontSize: 12, cursor: "pointer", fontFamily: "'Georgia', serif",
+                        padding: "6px 14px", minHeight: 44, background: t.primary, color: t.primaryText, border: "none",
+                        borderRadius: 4, fontSize: 12, cursor: "pointer", fontFamily: FONT,
                       }}
                     >Save</button>
                   </div>
@@ -1086,10 +1331,10 @@ function HistoryPassport({ completedScenes }) {
       </div>
 
       <div style={{
-        background: `linear-gradient(135deg, #2C1810, #5C3317)`, borderRadius: 16, padding: isMobile ? 20 : 28,
-        boxShadow: "0 8px 32px rgba(44,24,16,0.3)", color: "#F0E6D2",
+        background: t.primaryDark, borderRadius: 4, padding: isMobile ? 20 : 28,
+        boxShadow: t.shadow, color: t.primaryText,
       }}>
-        <div style={{ textAlign: "center", fontSize: 14, textTransform: "uppercase", letterSpacing: 3, opacity: 0.6, marginBottom: 4 }}>
+        <div style={{ textAlign: "center", fontSize: 14, textTransform: "uppercase", letterSpacing: 3, marginBottom: 4 }}>
           Official
         </div>
         <div style={{ textAlign: "center", fontSize: 22, fontWeight: "bold", marginBottom: 20, letterSpacing: 1 }}>
@@ -1100,14 +1345,14 @@ function HistoryPassport({ completedScenes }) {
           display: "grid", gridTemplateColumns: isMobile ? "repeat(2, 1fr)" : "repeat(5, 1fr)",
           gap: 12,
         }}>
-          {SCENES.map(scene => {
+          {SCENES_BY_ERA.flatMap(era => era.scenes).map(scene => {
             const completed = completedScenes.includes(scene.id);
             return (
               <div key={scene.id} style={{
                 background: completed ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.04)",
-                borderRadius: 12, padding: 14, textAlign: "center",
-                border: completed ? `2px solid ${scene.color}` : "2px solid rgba(255,255,255,0.08)",
-                opacity: completed ? 1 : 0.5,
+                borderRadius: 4, padding: 14, textAlign: "center",
+                border: completed ? `2px solid ${t.primaryLight}` : "2px solid rgba(255,255,255,0.08)",
+                opacity: completed ? 1 : 0.8,
               }}>
                 <div style={{ fontSize: 28, marginBottom: 6 }}>
                   {completed ? "\u2705" : "\uD83D\uDD12"}
@@ -1115,7 +1360,7 @@ function HistoryPassport({ completedScenes }) {
                 <div style={{ fontSize: 11, fontWeight: "bold", lineHeight: 1.3 }}>
                   {scene.title}
                 </div>
-                <div style={{ fontSize: 10, opacity: 0.6, marginTop: 2 }}>
+                <div style={{ fontSize: 11, marginTop: 2 }}>
                   {scene.period.split(",")[0]}
                 </div>
               </div>
@@ -1182,7 +1427,7 @@ export default function App() {
       sceneName: activeScene.title,
       period: activeScene.period,
       image: drawingData.image,
-      stamps: drawingData.stamps,
+      artifacts: drawingData.artifacts,
       caption: "",
       date: new Date().toISOString(),
     };
@@ -1207,7 +1452,11 @@ export default function App() {
   };
 
   if (!currentUser) {
-    return <ProfilePicker onOpen={openProfile} />;
+    return (
+      <ThemeContext.Provider value={themeValue}>
+        <ProfilePicker onOpen={openProfile} />
+      </ThemeContext.Provider>
+    );
   }
 
   const navItems = [
@@ -1218,58 +1467,62 @@ export default function App() {
 
   return (
     <ThemeContext.Provider value={themeValue}>
-      <div style={{ minHeight: "100vh", background: t.bg, fontFamily: "'Georgia', 'Times New Roman', serif" }}>
+      <div style={{ minHeight: "100vh", background: t.bg, fontFamily: FONT }}>
         {/* Header */}
-        <div style={{
-          display: "flex", alignItems: "center", gap: 12,
-          padding: "12px 20px", background: "linear-gradient(135deg, #2C1810 0%, #5C3317 100%)",
-          color: "#F0E6D2", position: "sticky", top: 0, zIndex: 100,
-        }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: isMobile ? 16 : 20, fontWeight: "bold", letterSpacing: 0.5 }}>Drawn to History</div>
-            {!isMobile && <div style={{ fontSize: 11, opacity: 0.6 }}>Historical Scene Builder</div>}
-          </div>
+        <div style={{ position: "sticky", top: 0, zIndex: 100, boxShadow: t.shadow }}>
+          <div style={{
+            display: "flex", alignItems: "center", gap: 12,
+            padding: "8px 20px", background: t.primary, color: t.primaryText,
+          }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: isMobile ? 18 : 22, fontWeight: "bold", letterSpacing: 0.5 }}>Drawn to History</div>
+              {!isMobile && <div style={{ fontSize: 12 }}>Historical Scene Builder</div>}
+            </div>
 
-          <div style={{ display: "flex", gap: isMobile ? 2 : 6 }}>
-            {navItems.map(item => (
-              <button
-                key={item.id}
-                onClick={() => { setView(item.id); if (item.id !== "drawing") { setActiveScene(null); setDrawingData(null); } }}
-                style={{
-                  padding: isMobile ? "6px 10px" : "7px 16px", borderRadius: 8, fontSize: isMobile ? 12 : 13,
-                  background: view === item.id ? "rgba(255,255,255,0.18)" : "transparent",
-                  color: "#F0E6D2", border: "1px solid rgba(255,255,255,0.12)",
-                  cursor: "pointer", fontFamily: "'Georgia', serif",
-                  fontWeight: view === item.id ? "bold" : "normal",
-                  display: "flex", alignItems: "center", gap: 4,
-                }}
-              >
-                <span>{item.icon}</span>
-                {!isMobile && item.label}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{
               width: 34, height: 34, borderRadius: "50%",
-              background: "rgba(255,255,255,0.15)", display: "flex",
+              background: t.bgCard, color: t.accent, display: "flex",
               alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: "bold",
             }}>
               {currentUser.displayName.charAt(0).toUpperCase()}
             </div>
-            {!isMobile && <span style={{ fontSize: 13 }}>{currentUser.displayName}</span>}
+            {!isMobile && <span style={{ fontSize: 14 }}>{currentUser.displayName}</span>}
             <button
               onClick={switchProfile}
               aria-label="Switch profile"
               style={{
-                background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
-                borderRadius: 6, minHeight: 44, padding: "4px 10px", color: "#F0E6D2", fontSize: 13,
-                cursor: "pointer", fontFamily: "'Georgia', serif",
+                background: "transparent", border: `1px solid ${t.primaryText}`,
+                borderRadius: 30, minHeight: 44, padding: "4px 16px", color: t.primaryText, fontSize: 13,
+                cursor: "pointer", fontFamily: FONT,
               }}
             >
               Switch
             </button>
+          </div>
+
+          <div style={{
+            display: "flex", justifyContent: "center", background: t.bgCard,
+            borderBottom: `1px solid ${t.border}`,
+          }}>
+            {navItems.map((item, i) => (
+              <button
+                key={item.id}
+                onClick={() => { setView(item.id); if (item.id !== "drawing") { setActiveScene(null); setDrawingData(null); } }}
+                aria-current={view === item.id ? "page" : undefined}
+                style={{
+                  flex: isMobile ? 1 : "none", minHeight: 48, padding: isMobile ? "6px 4px" : "6px 28px",
+                  fontSize: isMobile ? 12 : 14, textTransform: "uppercase", background: "transparent",
+                  color: view === item.id ? t.accent : t.text,
+                  border: "none", borderLeft: i > 0 ? `1px solid ${t.borderLight}` : "none",
+                  borderBottom: `4px solid ${view === item.id ? t.primary : "transparent"}`,
+                  cursor: "pointer", fontFamily: FONT, fontWeight: view === item.id ? "bold" : "normal",
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                }}
+              >
+                <span aria-hidden="true">{item.icon}</span>
+                {item.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1284,9 +1537,9 @@ export default function App() {
               <button
                 onClick={() => { setView("scenes"); setActiveScene(null); setDrawingData(null); }}
                 style={{
-                  background: "none", border: `1px solid ${t.border}`, borderRadius: 8,
-                  padding: "6px 14px", cursor: "pointer", color: t.textSecondary,
-                  fontFamily: "'Georgia', serif", marginBottom: 16, fontSize: 13,
+                  background: t.bgCard, border: `1px solid ${t.primary}`, borderRadius: 30,
+                  padding: "6px 16px", minHeight: 44, cursor: "pointer", color: t.accent,
+                  fontFamily: FONT, marginBottom: 16, fontSize: 13,
                 }}
               >
                 &larr; Back to Scenes
@@ -1295,7 +1548,6 @@ export default function App() {
               {!drawingData ? (
                 <DrawingCanvas
                   scene={activeScene}
-                  stamps={activeScene.stamps}
                   onSubmit={handleDrawingSubmit}
                 />
               ) : (
