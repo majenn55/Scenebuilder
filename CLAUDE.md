@@ -144,4 +144,4 @@ Rules for the main session:
   - No third-party SDKs, fonts, ads, analytics or tracking on any screen.
 - Team files: `docs/team/` (PRD, backlog, design guide and specs, sprints, releases, OKRs, metrics, branch protection, weekly check, agent review).
 
-Stack: React 19 + Vite 7 single-page web app, all UI in `src/App.jsx`, data in localStorage. Platform: a web app wrapped for the App Store (Alex's decision, 2026-12-28), not a native iOS rewrite. The wrapper (for example Capacitor) isn't set up yet. No test command yet. Lint: `npm run lint`. Build: `npm run build`. CI runs both on every pull request.
+Stack: React 19 + Vite 7 single-page web app, all UI in `src/App.jsx`, data in localStorage. Platform: a web app wrapped for the App Store (Alex's decision, 2026-12-28), not a native iOS rewrite. The wrapper (for example Capacitor) isn't set up yet. Tests: `npm test`. Lint: `npm run lint`. Build: `npm run build`. CI runs all three on every pull request.
