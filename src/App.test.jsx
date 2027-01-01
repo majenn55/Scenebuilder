@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "./App.jsx";
 
@@ -132,4 +132,58 @@ test("a damaged account list is cleared of passwords, and the signed-in person k
   tap("Open Sam");
   tap(/Museum/);
   expect(screen.getByText("Sam's moon")).toBeTruthy();
+});
+
+test("scenes are grouped by time period, oldest first", () => {
+  render(<App />);
+  makeProfile("Sam");
+  const periods = screen.getAllByRole("heading", { level: 2 }).map(h => h.textContent);
+  expect(periods).toEqual([
+    "Ancient World", "Silk Road Trade", "Age of Exploration", "American Revolution",
+    "Westward Expansion", "Civil War Era", "Early 1900s", "World War II", "Space Age",
+  ]);
+  expect(screen.getAllByText(/artifacts$/)).toHaveLength(10);
+});
+
+test("an artifact can be added from any time period, resized, recolored, undone and saved", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AAAA");
+  render(<App />);
+  makeProfile("Sam");
+  fireEvent.click(screen.getByText("Moon Landing"));
+  tap("Add Lunar Module");
+  expect(button("Move Lunar Module behind").disabled).toBe(true);
+  tap("Make Lunar Module bigger");
+  tap("Red");
+  expect(button("Red").getAttribute("aria-pressed")).toBe("true");
+  tap("Undo");
+  expect(button("Red").getAttribute("aria-pressed")).toBe("false");
+  tap("American Revolution");
+  tap("Add Teapot");
+  tap("Remove Teapot");
+  expect(screen.queryByRole("button", { name: "Remove Teapot" })).toBeNull();
+  tap("Show My Scene to the Historian");
+  expect(screen.getByText(/you included Lunar Module/)).toBeTruthy();
+  tap(/Save to My Museum/);
+  const [profile] = read("dth_users");
+  expect(read(`dth_data_${profile.id}`).museum[0].artifacts).toEqual(["Lunar Module"]);
+  vi.restoreAllMocks();
+});
+
+test("text can be added, edited and given an Apple font, and blank text is cleaned up", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  render(<App />);
+  makeProfile("Sam");
+  fireEvent.click(screen.getByText("Moon Landing"));
+  tap("Add text");
+  const words = screen.getByLabelText("Your words");
+  fireEvent.change(words, { target: { value: "One small step" } });
+  tap("Chalkboard");
+  expect(button("Chalkboard").getAttribute("aria-pressed")).toBe("true");
+  tap("Make Text bigger");
+  fireEvent.change(words, { target: { value: " " } });
+  tap("Pencil");
+  tap("Undo"); // brings back the blank text that was cleaned up
+  expect(button("Undo").disabled).toBe(false);
+  vi.restoreAllMocks();
 });

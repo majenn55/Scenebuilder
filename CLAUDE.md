@@ -2,7 +2,7 @@
 
 ## Repository Overview
 
-**Drawn to History — Historical Scene Builder** is a single-page React application where people of all ages, from young kids to adults, draw historical scenes based on prompts and receive feedback from an AI companion ("The Historian"). It features a scene library, freehand drawing canvas with stamp tools, an AI companion, a personal History Museum portfolio, and a History Passport stamp collection. The project is built with Vite and uses no external UI libraries — all styling is inline.
+**Drawn to History — Historical Scene Builder** is a single-page React application where people of all ages, from young kids to adults, draw historical scenes based on prompts and receive feedback from an AI companion ("The Historian"). It features a scene library, freehand drawing canvas with historical artifacts, an AI companion, a personal History Museum portfolio, and a History Passport stamp collection. The project is built with Vite and uses no external UI libraries — all styling is inline.
 
 ## Project Structure
 
@@ -31,7 +31,10 @@ Scenebuilder/
 │   ├── index.css                   # Global CSS reset
 │   ├── App.jsx                     # All screens (single-file)
 │   ├── profiles.js                 # Profiles and saved work in localStorage
-│   └── App.test.jsx                # Profile tests
+│   ├── artifacts.js                # Artifact pictures by time period, and their license credit
+│   ├── drawing.js                  # Picture layers, undo, painting, Apple Pencil input rules
+│   ├── drawing.test.js             # Drawing and artifact tests
+│   └── App.test.jsx                # Profile, library and artifact screen tests
 └── dist/                           # Production build output (gitignored)
 ```
 
@@ -62,8 +65,9 @@ The entire UI lives in `src/App.jsx` as a set of co-located components:
 | `App` (default export) | Root layout, theme provider, navigation, view router, open profile |
 | `ThemeContext`          | React Context providing `t` (theme colors) and `d` (density) via `useTheme()` |
 | `ProfilePicker`        | Pick or create a password-free profile, over historical event backgrounds |
-| `SceneLibrary`         | Home view — grid of 10 historical scenes with grade-band filters |
-| `DrawingCanvas`        | HTML5 Canvas drawing surface with pencil, brush, eraser, color palette, stamp library, undo/redo |
+| `SceneLibrary`         | Home view — 10 historical scenes grouped by time period, with grade-band filters |
+| `DrawingCanvas`        | HTML5 Canvas drawing surface with move, pencil, brush, eraser, paint (one part of an artifact or all of it), text (Apple system fonts only), color palette, undo/redo, and controls to select one or many items and resize, recolor and layer them |
+| `ArtifactDrawer`       | Artifacts for the scene and for every time period; tap one to add it |
 | `HistorianCompanion`   | AI companion feedback panel — observation, fact, missing-element hint, follow-up question |
 | `HistoryMuseum`        | Personal gallery of completed drawings with editable captions |
 | `HistoryPassport`      | Visual stamp collection tracking completed scenes across eras |
@@ -74,8 +78,8 @@ Theme colors defined in the `themes.light` object. Each provides named color tok
 
 ### Data
 
-- **SCENES** — 10 launch scenes with title, period, location, grade band, scene-setter text, prompt, stamps, and accuracy criteria
-- **STAMP_CATALOG** — 60+ historically-themed stamps organized by category (people, structures, vehicles, objects, nature)
+- **SCENES** — 10 launch scenes with title, period, location, grade band, era, scene-setter text, prompt, artifacts, and accuracy criteria
+- **ERAS** and **ARTIFACTS** (`src/artifacts.js`) — time periods in order, and 189 one-color artifact pictures. Most are from game-icons.net under CC BY 3.0, so `ARTIFACT_CREDIT` must stay visible in the app
 - **PROFILE_BACKGROUNDS** — Rotating historical event backgrounds for the profile screen
 - **User data** persisted per user in localStorage (drawings, passport stamps, museum entries)
 
